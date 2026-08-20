@@ -1,26 +1,19 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  ArrowLeft, Check, ChevronRight, CircleUserRound, Clock3,
-  CreditCard, Flame, Leaf, MapPin, Minus, Plus, Search,
-  ShoppingBag, X
+  ArrowLeft, Check, CircleUserRound,
+  CreditCard, Flame, Heart, House, Leaf, MapPin, Minus, Moon, Plus, Search,
+  ShoppingBag, Soup, Sun, Trash2, Utensils, UserRound, Wallet, X
 } from 'lucide-react';
-import { callFunction } from './supabase';
+import { callFunction, fetchMenu, fetchOrder } from './supabase';
 import './styles.css';
 
-const MENU = [
-  { id: 1, name: 'Chicken Biryani', description: 'Fragrant basmati rice with spiced chicken and herbs', price: 180, cat: 'mains', img: 'https://images.unsplash.com/photo-1563379091339-03246963d96c?w=900&h=700&fit=crop', ingredients: ['Basmati rice', 'Chicken', 'Onion', 'Ginger', 'Garlic', 'Garam masala'], halal: true, spicy: true, veg: false },
-  { id: 2, name: 'Beef Pilau', description: 'Kenyan-style pilau with tender beef and aromatic spices', price: 160, cat: 'mains', img: 'https://images.unsplash.com/photo-1512058564366-18510be2db19?w=900&h=700&fit=crop', ingredients: ['Rice', 'Beef', 'Onion', 'Pilau masala'], halal: true, spicy: false, veg: false },
-  { id: 3, name: 'Githeri Special', description: 'Maize and bean mix with avocado and greens', price: 90, cat: 'mains', img: 'https://images.unsplash.com/photo-1512621776951-a57141e2eefd?w=900&h=700&fit=crop', ingredients: ['Maize', 'Beans', 'Avocado', 'Spinach'], halal: true, spicy: false, veg: true },
-  { id: 4, name: 'Spicy Fries', description: 'Crispy golden fries tossed in peri-peri seasoning', price: 80, cat: 'sides', img: 'https://images.unsplash.com/photo-1630384060421-cb20d0e0649d?w=900&h=700&fit=crop', ingredients: ['Potatoes', 'Oil', 'Peri-peri seasoning', 'Salt'], halal: true, spicy: true, veg: true },
-  { id: 5, name: 'Vegetable Samosas', description: 'Crispy pastry filled with seasoned vegetables', price: 50, cat: 'sides', img: 'https://images.unsplash.com/photo-1601050690597-df0568f70950?w=900&h=700&fit=crop', ingredients: ['Wheat pastry', 'Potato', 'Peas', 'Carrot', 'Spices'], halal: true, spicy: true, veg: true },
-  { id: 6, name: 'Fresh Passion Juice', description: 'Chilled passion fruit juice, no added sugar', price: 50, cat: 'drinks', img: 'https://images.unsplash.com/photo-1621263764928-df1444c5e859?w=900&h=700&fit=crop', ingredients: ['Passion fruit', 'Water', 'Ice'], halal: true, spicy: false, veg: true },
-  { id: 7, name: 'Mango Juice', description: 'Sweet mango blend, served ice cold', price: 50, cat: 'drinks', img: 'https://images.unsplash.com/photo-1623065422902-30a2d299bbe4?w=900&h=900&fit=crop', ingredients: ['Mango', 'Water', 'Ice'], halal: true, spicy: false, veg: true },
-  { id: 8, name: 'Bottled Water', description: 'Chilled mineral water, 500ml', price: 30, cat: 'drinks', img: 'https://images.unsplash.com/photo-1548839140-29a749e1cf4d?w=900&h=900&fit=crop', ingredients: ['Mineral water'], halal: true, spicy: false, veg: true },
-  { id: 9, name: 'Banana', description: 'Ripe sweet banana', price: 20, cat: 'extras', img: 'https://images.unsplash.com/photo-1571771894821-ce9b6c11b08e?w=900&h=900&fit=crop', ingredients: ['Banana'], halal: true, spicy: false, veg: true }
-];
+// Menu is fetched live from Supabase (see fetchMenu in supabase.js) rather
+// than hardcoded, so it stays in sync with the real menu_items catalog —
+// including legacy_id, the bridge create-order-v2 uses to resolve real UUIDs.
 
-const labels = {
+const CATEGORY_ORDER = ['mains', 'sides', 'drinks', 'extras'];
+const categoryLabels = {
   mains: 'Mains',
   sides: 'Sides & Snacks',
   drinks: 'Drinks',
@@ -29,22 +22,106 @@ const labels = {
 
 const money = n => `KES ${Number(n || 0).toLocaleString()}`;
 
+function getMealWindow() {
+  const hour = new Date().getHours();
+  if (hour >= 6 && hour < 11) return { name: 'Breakfast', until: '11:00 AM' };
+  if (hour >= 11 && hour < 16) return { name: 'Lunch', until: '4:00 PM' };
+  return { name: 'Dinner', until: '10:00 PM' };
+}
+
+function DietaryIcon({ kind }) {
+  if (kind === 'halal') return <Moon width={10} height={10} strokeWidth={2.5} />;
+  if (kind === 'spicy') return <Flame width={10} height={10} strokeWidth={3} />;
+  return <Leaf width={10} height={10} strokeWidth={3} />;
+}
+
+// Falls back to a placeholder icon when an item has no image_url — the
+// buffet component items don't have verified photo URLs yet.
+function FoodImage({ item, iconSize = 32 }) {
+  const [failed, setFailed] = useState(false);
+  if (!item.img || failed) {
+    return <Utensils width={iconSize} height={iconSize} strokeWidth={1.5} color="var(--primary)" style={{ opacity: 0.45 }} />;
+  }
+  return <img src={item.img} alt={item.name} loading="lazy" onError={() => setFailed(true)} />;
+}
+
 function Top({ title, back }) {
   return (
-    <div className="top">
-      <button className="icon" onClick={back}>
-        <ArrowLeft />
+    <div className="checkout-header">
+      <button className="back-btn" onClick={back} aria-label="Back">
+        <ArrowLeft width={20} height={20} strokeWidth={2.5} />
       </button>
       <h1>{title}</h1>
     </div>
   );
 }
 
+function OrdersIcon({ width = 22, height = 22 }) {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" width={width} height={height} viewBox="0 0 24 24" fill="none">
+      <path d="M3.84375 3.84961V6.52818" stroke="currentColor" strokeWidth="1.71429" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M11.6641 3.84961V6.52818" stroke="currentColor" strokeWidth="1.71429" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M7.75781 1.85547V4.53404" stroke="currentColor" strokeWidth="1.71429" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="21.3645" cy="7.8899" r="1.63795" stroke="currentColor" strokeWidth="1.71429" strokeLinecap="round" />
+      <path d="M18.5818 14.8745L18.9451 15.0336C21.4807 16.2355 22.1827 17.7867 22.1827 19.921V20.4298C22.1827 21.3766 21.4152 22.1441 20.4684 22.1441H2.80774C2.24784 22.1441 1.72024 21.8691 1.50581 21.3519C1.03004 20.2044 0.478611 17.9 1.91372 15.0337C3.98749 10.8919 9.09152 9.98228 12.3594 11.6973L12.515 11.7757" stroke="currentColor" strokeWidth="1.71429" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M17.4161 17.1535C19.0058 15.4075 19.0884 12.8938 17.6004 11.539C16.1125 10.1842 13.6175 10.5014 12.0277 12.2474C10.5845 13.8324 10.3834 16.0502 11.4719 17.4592C11.5824 17.6023 11.7062 17.737 11.8434 17.8619" stroke="currentColor" strokeWidth="1.71429" strokeLinecap="round" />
+      <path d="M20.2422 9.08008L17.6969 11.6253" stroke="currentColor" strokeWidth="1.71429" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+const NAV_ITEMS = [
+  { key: 'home', label: 'Home', icon: House },
+  { key: 'orders', label: 'Orders', icon: OrdersIcon },
+  { key: 'budget', label: 'Budget', icon: Wallet },
+  { key: 'saved', label: 'Saved', icon: Heart },
+  { key: 'profile', label: 'Profile', icon: UserRound }
+];
+
+function BottomNav({ active, onNavigate }) {
+  return (
+    <div className="bottom-nav">
+      {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
+        const isActive = active === key;
+        return (
+          <button
+            key={key}
+            className={`nav-item${isActive ? ' active' : ''}`}
+            onClick={() => onNavigate(key)}
+          >
+            <span className="nav-item-content">
+              <Icon width={20} height={20} />
+              <span className="nav-item-label">{label}</span>
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function ComingSoon({ title, icon: Icon }) {
+  return (
+    <div className="coming-soon">
+      <Icon width={40} height={40} strokeWidth={1.5} color="var(--text-tertiary)" />
+      <h2>{title}</h2>
+      <p>Coming soon.</p>
+    </div>
+  );
+}
+
 function App() {
+  const [menu, setMenu] = useState([]);
+  const [menuLoading, setMenuLoading] = useState(true);
+  const [menuError, setMenuError] = useState('');
   const [screen, setScreen] = useState('menu');
   const [cart, setCart] = useState({});
-  const [modal, setModal] = useState(null);
+  const [modalItem, setModalItem] = useState(null);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [modalQty, setModalQty] = useState(1);
+  const [cartSheetOpen, setCartSheetOpen] = useState(false);
   const [cat, setCat] = useState('all');
+  const [servingView, setServingView] = useState('prepared');
   const [q, setQ] = useState('');
   const [filters, setFilters] = useState({
     halal: false,
@@ -55,15 +132,35 @@ function App() {
     name: '',
     studentId: '',
     phone: '',
-    email: ''
+    email: '',
+    dietary: 'standard'
   });
+  const [profileError, setProfileError] = useState('');
   const [order, setOrder] = useState(null);
   const [creatingOrder, setCreatingOrder] = useState(false);
   const [orderError, setOrderError] = useState('');
 
+  useEffect(() => {
+    let cancelled = false;
+
+    fetchMenu()
+      .then(data => {
+        if (!cancelled) setMenu(data);
+      })
+      .catch(error => {
+        console.error('Failed to load menu:', error);
+        if (!cancelled) setMenuError("We couldn't load today's menu. Please refresh the page.");
+      })
+      .finally(() => {
+        if (!cancelled) setMenuLoading(false);
+      });
+
+    return () => { cancelled = true; };
+  }, []);
+
   const items = useMemo(
     () =>
-      MENU.filter(
+      menu.filter(
         i =>
           (cat === 'all' || i.cat === cat) &&
           (!filters.halal || i.halal) &&
@@ -71,28 +168,30 @@ function App() {
           (!filters.veg || i.veg) &&
           (!q || i.name.toLowerCase().includes(q.toLowerCase()))
       ),
-    [cat, q, filters]
+    [menu, cat, q, filters]
   );
+
+  const preparedItems = useMemo(() => items.filter(i => i.servingStyle !== 'component'), [items]);
+  const componentItems = useMemo(() => items.filter(i => i.servingStyle === 'component'), [items]);
 
   const totals = useMemo(
     () =>
       Object.entries(cart).reduce(
         (a, [id, n]) => {
-          const i = MENU.find(x => x.id === +id);
+          const i = menu.find(x => x.id === +id);
           return i
-            ? {
-                count: a.count + n,
-                subtotal: a.subtotal + i.price * n
-              }
+            ? { count: a.count + n, subtotal: a.subtotal + i.price * n }
             : a;
         },
         { count: 0, subtotal: 0 }
       ),
-    [cart]
+    [cart, menu]
   );
 
   const change = (id, d) =>
     setCart(c => {
+      const item = menu.find(x => x.id === id);
+      if (!item || item.soldOut) return c;
       const next = { ...c };
       const value = (next[id] || 0) + d;
 
@@ -102,9 +201,28 @@ function App() {
       return next;
     });
 
+  const openModal = item => {
+    setModalItem(item);
+    setModalQty(Math.max(1, cart[item.id] || 1));
+    setModalOpen(true);
+  };
+
+  const closeModal = () => setModalOpen(false);
+
+  const addModalItemToCart = () => {
+    if (!modalItem || modalItem.soldOut) return;
+    setCart(c => ({ ...c, [modalItem.id]: modalQty }));
+    closeModal();
+  };
+
   const createOrder = async () => {
     if (!profile.name.trim() || !profile.phone.trim()) {
       setOrderError('Please enter your full name and M-Pesa phone number.');
+      return;
+    }
+
+    if (profile.phone.trim().replace(/\D/g, '').length < 9) {
+      setOrderError('Please enter a valid M-Pesa phone number.');
       return;
     }
 
@@ -130,7 +248,7 @@ function App() {
         }))
       });
 
-      setOrder(result);
+      setOrder({ ...result, id: result.order_id });
       setScreen('payment');
     } catch (error) {
       console.error('Order creation failed:', error);
@@ -142,551 +260,728 @@ function App() {
     }
   };
 
-  if (screen === 'profile') {
-    return (
-      <Profile
-        p={profile}
-        setP={setProfile}
-        back={() => setScreen('menu')}
-      />
-    );
-  }
+  const saveProfile = () => {
+    if (!profile.name.trim() || !profile.phone.trim()) {
+      setProfileError('Please enter at least your full name and phone number.');
+      return;
+    }
+    setProfileError('');
+    setFilters(f => ({ ...f, halal: profile.dietary === 'halal' ? true : f.halal }));
+    setScreen('menu');
+  };
+
+  const navigate = key => {
+    const screenForKey = { home: 'menu', orders: 'orders', budget: 'budget', saved: 'saved', profile: 'profile' };
+    setScreen(screenForKey[key] || 'menu');
+  };
+  const activeNav = screen === 'menu' ? 'home' : screen;
 
   if (screen === 'checkout') {
     return (
-      <Checkout
-        cart={cart}
-        totals={totals}
-        p={profile}
-        setP={setProfile}
-        back={() => setScreen('menu')}
-        pay={createOrder}
-        loading={creatingOrder}
-        error={orderError}
-      />
+      <div className="app">
+        <Checkout
+          cart={cart}
+          menu={menu}
+          totals={totals}
+          p={profile}
+          setP={setProfile}
+          back={() => setScreen('menu')}
+          pay={createOrder}
+          loading={creatingOrder}
+          error={orderError}
+        />
+      </div>
     );
   }
 
   if (screen === 'payment') {
     return (
-      <Payment
-        phone={profile.phone}
-        total={order?.total_amount ?? totals.subtotal}
-        order={order}
-        back={() => setScreen('checkout')}
-      />
+      <div className="app">
+        <Payment
+          phone={profile.phone}
+          total={order?.total_amount ?? totals.subtotal}
+          order={order}
+          back={() => setScreen('checkout')}
+          onConfirmed={confirmedOrder => {
+            setOrder(confirmedOrder);
+            setScreen('ticket');
+          }}
+        />
+      </div>
     );
   }
 
   if (screen === 'ticket') {
     return (
-      <Ticket
-        order={order}
-        done={() => {
-          setCart({});
-          setOrder(null);
-          setScreen('menu');
-        }}
-      />
+      <div className="app">
+        <Ticket
+          order={order}
+          cart={cart}
+          menu={menu}
+          totals={totals}
+          done={() => {
+            setCart({});
+            setOrder(null);
+            setScreen('menu');
+          }}
+        />
+      </div>
     );
   }
 
+  if (screen === 'profile') {
+    return (
+      <div className="app">
+        <Profile
+          p={profile}
+          setP={setProfile}
+          back={() => setScreen('menu')}
+          save={saveProfile}
+          error={profileError}
+        />
+        <BottomNav active={activeNav} onNavigate={navigate} />
+      </div>
+    );
+  }
+
+  if (screen === 'orders' || screen === 'budget' || screen === 'saved') {
+    const titles = { orders: 'Orders', budget: 'Budget', saved: 'Saved' };
+    const icons = { orders: Soup, budget: Wallet, saved: Heart };
+    return (
+      <div className="app">
+        <ComingSoon title={titles[screen]} icon={icons[screen]} />
+        <BottomNav active={activeNav} onNavigate={navigate} />
+      </div>
+    );
+  }
+
+  const meal = getMealWindow();
+
   return (
     <div className="app">
-      <header>
-        <div className="header-top">
-          <div className="location">
-            <MapPin /> Kadi University Dining Hall
+      <div className="page-screen">
+        <div className="header">
+          <div className="header-top">
+            <div className="header-location">
+              <MapPin width={18} height={18} strokeWidth={2.5} />
+              Kadi University Dining Hall
+            </div>
+
+            <div className="header-actions">
+              <button
+                className="icon-btn"
+                aria-label="Account"
+                onClick={() => setScreen('profile')}
+              >
+                <CircleUserRound width={20} height={20} strokeWidth={2} />
+              </button>
+            </div>
           </div>
 
-          <button
-            className="icon"
-            onClick={() => setScreen('profile')}
-          >
-            <CircleUserRound />
-          </button>
+          <div className="search-bar">
+            <Search width={18} height={18} strokeWidth={2.5} color="var(--text-tertiary)" />
+            <input
+              value={q}
+              onChange={e => setQ(e.target.value)}
+              placeholder="Search today's menu..."
+            />
+          </div>
         </div>
 
-        <div className="search">
-          <Search />
-          <input
-            value={q}
-            onChange={e => setQ(e.target.value)}
-            placeholder="Search today's menu..."
-          />
-        </div>
-      </header>
-
-      <div className="meal-banner">
-        <div>
-          <span className="eyebrow">LUNCH MENU</span>
-          <h2>What's on today?</h2>
-          <p>See what's available before you queue.</p>
+        <div className="meal-banner">
+          <Sun width={18} height={18} strokeWidth={2} />
+          <span>{meal.name} Menu &middot; Served until {meal.until}</span>
         </div>
 
-        <div className="meal-time">
-          <Clock3 />
-          <span>Lunch service</span>
+        <div className="categories">
+          {[{ key: 'all', label: 'All Items' }, ...CATEGORY_ORDER.map(k => ({ key: k, label: categoryLabels[k] }))].map(c => (
+            <button
+              key={c.key}
+              className={`category-pill${cat === c.key ? ' active' : ''}`}
+              onClick={() => setCat(c.key)}
+            >
+              {c.label}
+            </button>
+          ))}
         </div>
-      </div>
 
-      <div className="pills">
-        {['all', 'mains', 'sides', 'drinks', 'extras'].map(x => (
-          <button
-            key={x}
-            className={cat === x ? 'active' : ''}
-            onClick={() => setCat(x)}
-          >
-            {x === 'all' ? 'All Items' : labels[x]}
-          </button>
-        ))}
-      </div>
+        <div className="categories" style={{ paddingTop: 14, borderBottom: 'none' }}>
+          {[
+            ['halal', 'Halal'],
+            ['veg', 'Vegan'],
+            ['spicy', 'Spicy']
+          ].map(([key, label]) => (
+            <button
+              key={key}
+              className={`category-pill filter ${key}${filters[key] ? ' active' : ''}`}
+              onClick={() => setFilters(f => ({ ...f, [key]: !f[key] }))}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <DietaryIcon kind={key} />
+                {label}
+              </span>
+            </button>
+          ))}
+        </div>
 
-      <div className="pills filters">
-        <button
-          className={filters.halal ? 'active' : ''}
-          onClick={() =>
-            setFilters(f => ({ ...f, halal: !f.halal }))
-          }
-        >
-          <Check /> Halal
-        </button>
+        <div className="menu-content">
+          {menuLoading && (
+            <div className="empty-menu">
+              <p>Loading today's menu...</p>
+            </div>
+          )}
 
-        <button
-          className={filters.spicy ? 'active' : ''}
-          onClick={() =>
-            setFilters(f => ({ ...f, spicy: !f.spicy }))
-          }
-        >
-          <Flame /> Spicy
-        </button>
+          {!menuLoading && menuError && (
+            <div className="empty-menu">
+              <p>{menuError}</p>
+            </div>
+          )}
 
-        <button
-          className={filters.veg ? 'active' : ''}
-          onClick={() =>
-            setFilters(f => ({ ...f, veg: !f.veg }))
-          }
-        >
-          <Leaf /> Vegetarian
-        </button>
-      </div>
-
-      <main className="menu-content">
-        {['mains', 'sides', 'drinks', 'extras'].map(c => {
-          const xs = items.filter(i => i.cat === c);
-
-          if (!xs.length) return null;
-
-          return (
-            <section key={c}>
-              <div className="sectionhead">
-                <h2>{labels[c]}</h2>
-                <span>{xs.length} items</span>
+          {!menuLoading && !menuError && cat === 'all' && (
+            <>
+              <div className="serving-toggle">
+                <button
+                  className={`serving-toggle-btn${servingView === 'prepared' ? ' active' : ''}`}
+                  onClick={() => setServingView('prepared')}
+                >
+                  {servingView === 'prepared' && <Check width={14} height={14} strokeWidth={3} />}
+                  Prepared Dishes
+                </button>
+                <button
+                  className={`serving-toggle-btn${servingView === 'component' ? ' active' : ''}`}
+                  onClick={() => setServingView('component')}
+                >
+                  {servingView === 'component' && <Check width={14} height={14} strokeWidth={3} />}
+                  Build Your Plate
+                </button>
               </div>
 
-              {xs.map(i => (
-                <Food
-                  key={i.id}
-                  i={i}
-                  n={cart[i.id] || 0}
-                  change={change}
-                  open={() => setModal(i)}
-                />
-              ))}
-            </section>
-          );
-        })}
-      </main>
+              {(servingView === 'prepared' ? preparedItems : componentItems).length > 0 ? (
+                <div className="menu-section">
+                  {(servingView === 'prepared' ? preparedItems : componentItems).map(i => (
+                    <Food key={i.id} i={i} n={cart[i.id] || 0} change={change} open={() => openModal(i)} />
+                  ))}
+                </div>
+              ) : (
+                <div className="empty-menu">
+                  <p>No items match your filters.</p>
+                </div>
+              )}
+            </>
+          )}
 
-      {totals.count > 0 && (
-        <div className="cartbar">
-          <button onClick={() => setScreen('checkout')}>
-            <span>
-              <ShoppingBag /> {totals.count}{' '}
-              {totals.count === 1 ? 'item' : 'items'}
+          {!menuLoading && !menuError && cat !== 'all' && items.length > 0 && (
+            <>
+              <div className="section-header">
+                <h2 className="section-title">{categoryLabels[cat]}</h2>
+                <span className="section-count">{items.length} items</span>
+              </div>
+              <div className="menu-section">
+                {items.map(i => (
+                  <Food key={i.id} i={i} n={cart[i.id] || 0} change={change} open={() => openModal(i)} />
+                ))}
+              </div>
+            </>
+          )}
+
+          {!menuLoading && !menuError && cat !== 'all' && items.length === 0 && (
+            <div className="empty-menu">
+              <p>No items match your filters.</p>
+            </div>
+          )}
+        </div>
+
+        <div className={`cart-bar${totals.count > 0 ? ' visible' : ''}`}>
+          <button
+            className="cart-btn"
+            onClick={() => setCartSheetOpen(true)}
+          >
+            <span className="cart-btn-left">
+              <ShoppingBag width={20} height={20} strokeWidth={2} />
+              <span className="cart-btn-count">
+                {totals.count} {totals.count === 1 ? 'item' : 'items'}
+              </span>
             </span>
-
-            <b>
-              {money(totals.subtotal)} <ChevronRight />
-            </b>
+            <span className="cart-btn-price">{money(totals.subtotal)}</span>
           </button>
         </div>
-      )}
+      </div>
 
-      {modal && (
-        <Modal
-          i={modal}
-          n={cart[modal.id] || 0}
-          change={change}
-          close={() => setModal(null)}
-        />
-      )}
+      <CartSheet
+        open={cartSheetOpen}
+        cart={cart}
+        menu={menu}
+        totals={totals}
+        change={change}
+        close={() => setCartSheetOpen(false)}
+        checkout={() => {
+          setCartSheetOpen(false);
+          setScreen('checkout');
+        }}
+      />
+
+      <FoodModal
+        open={modalOpen}
+        item={modalItem}
+        qty={modalQty}
+        setQty={setModalQty}
+        close={closeModal}
+        add={addModalItemToCart}
+      />
+
+      <BottomNav active={activeNav} onNavigate={navigate} />
     </div>
   );
 }
 
 function Food({ i, n, change, open }) {
   return (
-    <article className="food" onClick={open}>
-      <img src={i.img} alt="" />
-
-      <div className="food-body">
-        <div className="foodtop">
-          <div>
-            <h3>{i.name}</h3>
-            <p>{i.description}</p>
-          </div>
-
-          <strong>{money(i.price)}</strong>
-        </div>
-
-        <div className="tags">
-          {i.halal && <span className="halal">Halal</span>}
-          {i.spicy && (
-            <span>
-              <Flame /> Spicy
-            </span>
-          )}
-          {i.veg && (
-            <span>
-              <Leaf /> Veg
-            </span>
-          )}
-        </div>
-
-        <div className="foodbottom">
-          {n ? (
-            <div className="step">
-              <button
-                onClick={e => {
-                  e.stopPropagation();
-                  change(i.id, -1);
-                }}
-              >
-                <Minus />
-              </button>
-
-              <b>{n}</b>
-
-              <button
-                onClick={e => {
-                  e.stopPropagation();
-                  change(i.id, 1);
-                }}
-              >
-                <Plus />
-              </button>
-            </div>
-          ) : (
-            <button
-              className="add"
-              onClick={e => {
-                e.stopPropagation();
-                change(i.id, 1);
-              }}
-            >
-              <Plus /> Add
-            </button>
-          )}
-        </div>
+    <div className={`menu-item${i.soldOut ? ' sold-out' : ''}`} onClick={open}>
+      <div className="menu-item-image">
+        {i.soldOut && <span className="sold-out-badge">Sold Out</span>}
+        <FoodImage item={i} iconSize={32} />
       </div>
-    </article>
-  );
-}
 
-function Modal({ i, n, change, close }) {
-  return (
-    <div className="overlay" onClick={close}>
-      <div
-        className="modal"
-        onClick={e => e.stopPropagation()}
-      >
-        <div className="modalimg">
-          <img src={i.img} alt="" />
-
-          <button className="icon close" onClick={close}>
-            <X />
-          </button>
+      <div className="menu-item-details">
+        <div className="menu-item-top">
+          <div className="menu-item-name">{i.name}</div>
+          <div className="menu-item-price-top">
+            <span className="currency">KES</span>{i.price}
+          </div>
         </div>
 
-        <div className="modalbody">
-          <div className="modal-title">
-            <div>
-              <h2>{i.name}</h2>
-              <p>{i.description}</p>
-            </div>
+        <div className="menu-item-tags">
+          {i.halal && <span className="item-tag halal"><DietaryIcon kind="halal" />Halal</span>}
+          {i.veg && <span className="item-tag veg"><DietaryIcon kind="veg" />Vegan</span>}
+          {i.spicy && <span className="item-tag spicy"><DietaryIcon kind="spicy" />Spicy</span>}
+          {(i.tags || []).map(tag => <span className="item-tag custom" key={tag}>{tag}</span>)}
+        </div>
 
-            <strong>{money(i.price)}</strong>
-          </div>
+        <div className="menu-item-desc">{i.description}</div>
 
-          <div className="tags">
-            {i.halal && <span className="halal">Halal</span>}
-            {i.spicy && (
-              <span>
-                <Flame /> Spicy
-              </span>
-            )}
-            {i.veg && (
-              <span>
-                <Leaf /> Vegetarian
-              </span>
-            )}
-          </div>
-
-          <div className="detail">
-            <h4>Ingredients</h4>
-            <p>{i.ingredients.join(' · ')}</p>
-          </div>
-
-          <div className="modalfoot">
-            <div className="step">
-              <button onClick={() => change(i.id, -1)}>
-                <Minus />
+        <div className="menu-item-bottom">
+          {!i.soldOut && (
+            n > 0 ? (
+              <div className="stepper" onClick={e => e.stopPropagation()}>
+                <button className="stepper-btn" onClick={e => { e.stopPropagation(); change(i.id, -1); }}>
+                  <Minus width={14} height={14} strokeWidth={3} />
+                </button>
+                <span className="stepper-value">{n}</span>
+                <button className="stepper-btn" onClick={e => { e.stopPropagation(); change(i.id, 1); }}>
+                  <Plus width={14} height={14} strokeWidth={3} />
+                </button>
+              </div>
+            ) : (
+              <button className="add-btn" onClick={e => { e.stopPropagation(); change(i.id, 1); }}>
+                <Plus width={14} height={14} strokeWidth={3} />Add
               </button>
-
-              <b>{Math.max(1, n)}</b>
-
-              <button onClick={() => change(i.id, 1)}>
-                <Plus />
-              </button>
-            </div>
-
-            <button
-              className="primary"
-              onClick={() => {
-                if (!n) change(i.id, 1);
-                close();
-              }}
-            >
-              {n ? 'Update cart' : 'Add to cart'}
-            </button>
-          </div>
+            )
+          )}
         </div>
       </div>
     </div>
   );
 }
 
-function Checkout({
-  cart,
-  totals,
-  p,
-  setP,
-  back,
-  pay,
-  loading,
-  error
-}) {
+function FoodModal({ open, item, qty, setQty, close, add }) {
   return (
-    <div className="page">
+    <>
+      <div className={`modal-overlay${open ? ' visible' : ''}`} onClick={close} />
+      <div className={`modal${open ? ' visible' : ''}`}>
+        {item && (
+          <>
+            <div className="modal-image">
+              <FoodImage item={item} iconSize={56} />
+              <button className="modal-close" onClick={close} aria-label="Close">
+                <X width={18} height={18} strokeWidth={2.5} />
+              </button>
+            </div>
+
+            <div className="modal-body">
+              <div className="modal-header-row">
+                <div className="modal-title">{item.name}</div>
+                <div className="modal-price">
+                  <span className="currency">KES</span>{item.price}
+                </div>
+              </div>
+
+              <div className="modal-desc">{item.description}</div>
+
+              <div className="modal-section">
+                <div className="modal-section-title">Dietary Information</div>
+                <div className="dietary-badges">
+                  {item.halal && <span className="dietary-badge halal"><DietaryIcon kind="halal" />Halal Certified</span>}
+                  {item.veg && <span className="dietary-badge veg"><DietaryIcon kind="veg" />Vegan</span>}
+                  {item.spicy && <span className="dietary-badge spicy"><DietaryIcon kind="spicy" />Spicy</span>}
+                  {(item.tags || []).map(tag => <span className="dietary-badge custom" key={tag}>{tag}</span>)}
+                </div>
+              </div>
+
+              <div className="modal-section">
+                <div className="modal-section-title">Ingredients</div>
+                <div className="ingredients-list">
+                  {item.ingredients.map(ing => (
+                    <span className="ingredient-tag" key={ing}>{ing}</span>
+                  ))}
+                </div>
+              </div>
+
+              <div className="modal-section">
+                <div className="modal-section-title">Availability</div>
+                <div className={`stock-indicator${item.stock === 0 ? ' out' : item.stock < 10 ? ' low' : ''}`}>
+                  <span className="dot" />
+                  <span>{item.stock === 0 ? 'Sold out' : `${item.stock} servings left`}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="modal-footer">
+              <div className="modal-stepper">
+                <button
+                  className="modal-stepper-btn"
+                  disabled={qty <= 1}
+                  onClick={() => setQty(q => Math.max(1, q - 1))}
+                >
+                  <Minus width={16} height={16} strokeWidth={3} />
+                </button>
+                <span className="modal-stepper-value">{qty}</span>
+                <button className="modal-stepper-btn" onClick={() => setQty(q => q + 1)}>
+                  <Plus width={16} height={16} strokeWidth={3} />
+                </button>
+              </div>
+
+              <button className="modal-add-btn" disabled={item.soldOut} onClick={add}>
+                <span>Add to Cart</span>
+                <span style={{ opacity: 0.7 }}>|</span>
+                <span>{money(item.price * qty)}</span>
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+function CartSheet({ open, cart, menu, totals, change, close, checkout }) {
+  const entries = Object.entries(cart);
+
+  return (
+    <>
+      <div className={`sheet-overlay${open ? ' visible' : ''}`} onClick={close} />
+      <div className={`sheet${open ? ' visible' : ''}`}>
+        <div className="sheet-header">
+          <span className="sheet-title">Your Order</span>
+          <button className="sheet-close" onClick={close} aria-label="Close">
+            <X width={18} height={18} strokeWidth={2.5} />
+          </button>
+        </div>
+
+        <div className="sheet-body">
+          {entries.length === 0 ? (
+            <div className="empty-cart">
+              <ShoppingBag width={48} height={48} strokeWidth={1.5} />
+              <h3>Your cart is empty</h3>
+              <p>Add items from the menu to get started</p>
+            </div>
+          ) : (
+            entries.map(([id, n]) => {
+              const item = menu.find(x => x.id === +id);
+              if (!item) return null;
+              return (
+                <div className="cart-item" key={id}>
+                  <div className="cart-item-image">
+                    <FoodImage item={item} iconSize={36} />
+                  </div>
+                  <div className="cart-item-details">
+                    <div className="cart-item-name">{item.name}</div>
+                    <div className="cart-item-price">{money(item.price)} each</div>
+                    <div className="cart-item-actions">
+                      <div className="stepper">
+                        <button className="stepper-btn" onClick={() => change(item.id, -1)}>
+                          <Minus width={14} height={14} strokeWidth={3} />
+                        </button>
+                        <span className="stepper-value">{n}</span>
+                        <button className="stepper-btn" onClick={() => change(item.id, 1)}>
+                          <Plus width={14} height={14} strokeWidth={3} />
+                        </button>
+                      </div>
+                      <button
+                        className="remove-btn"
+                        aria-label={`Remove ${item.name}`}
+                        onClick={() => change(item.id, -n)}
+                      >
+                        <Trash2 width={16} height={16} strokeWidth={2} />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        <div className="sheet-footer">
+          <div className="summary-row">
+            <span className="summary-label">Subtotal</span>
+            <span className="summary-value">{money(totals.subtotal)}</span>
+          </div>
+          <div className="summary-row total">
+            <span className="summary-label">Total</span>
+            <span className="summary-value">{money(totals.subtotal)}</span>
+          </div>
+          <button
+            className="checkout-btn"
+            disabled={entries.length === 0}
+            onClick={checkout}
+          >
+            Proceed to Checkout
+          </button>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function Checkout({ cart, menu, totals, p, setP, back, pay, loading, error }) {
+  return (
+    <div className="page-screen">
       <Top title="Checkout" back={back} />
 
       <div className="checkout-section">
-        <div className="checkout-title">
-          <ShoppingBag /> Order Summary
+        <div className="checkout-section-title">
+          <Plus width={20} height={20} strokeWidth={2} />
+          Order Summary
         </div>
 
         {Object.entries(cart).map(([id, n]) => {
-          const i = MENU.find(x => x.id === +id);
-
+          const i = menu.find(x => x.id === +id);
+          if (!i) return null;
           return (
-            <div className="mini-line" key={id}>
-              <span>
-                <b>{n}x</b> {i.name}
-              </span>
-
+            <div className="mini-cart-item" key={id}>
+              <span><span className="mini-cart-qty">{n}x</span>{i.name}</span>
               <strong>{money(i.price * n)}</strong>
             </div>
           );
         })}
 
-        <div className="totals">
-          <div className="grand">
-            <span>Total</span>
-            <b>{money(totals.subtotal)}</b>
+        <div style={{ borderTop: '1px solid var(--border-light)', marginTop: 12, paddingTop: 12 }}>
+          <div className="summary-row total">
+            <span className="summary-label">Total</span>
+            <span className="summary-value">{money(totals.subtotal)}</span>
           </div>
         </div>
       </div>
 
       <div className="checkout-section">
-        <div className="checkout-title">
-          <MapPin /> Pickup
+        <div className="checkout-section-title">
+          <MapPin width={20} height={20} strokeWidth={2} />
+          Pickup or Delivery
         </div>
 
-        <div className="radio-card selected">
-          <div className="radio-circle">
-            <Check />
+        <div className="radio-cards">
+          <div className="radio-card selected">
+            <div className="radio-circle">
+              <Check width={12} height={12} strokeWidth={4} color="white" />
+            </div>
+            <div className="radio-content">
+              <div className="radio-title">Pickup at Dining Hall</div>
+              <div className="radio-subtitle">Skip the queue, collect at the counter</div>
+            </div>
+            <span className="radio-badge">Free</span>
           </div>
 
-          <div>
-            <b>Dining Hall Counter</b>
-            <span>Pick up at the serving counter</span>
+          <div className="radio-card disabled">
+            <div className="radio-circle" />
+            <div className="radio-content">
+              <div className="radio-title">Delivery to Lecture Hall</div>
+              <div className="radio-subtitle">Coming soon &mdash; runner service</div>
+            </div>
+            <span className="radio-badge soon">Soon</span>
           </div>
         </div>
       </div>
 
       <div className="checkout-section">
-        <div className="checkout-title">
-          <CircleUserRound /> Your Details
+        <div className="checkout-section-title">
+          <CircleUserRound width={20} height={20} strokeWidth={2} />
+          Your Details
         </div>
 
-        {[
-          ['name', 'Full Name', 'e.g. John Kamau'],
-          ['phone', 'M-Pesa Phone Number', 'e.g. 0712 345 678'],
-          ['studentId', 'Student ID Number', 'e.g. UZ-2023-004521'],
-          ['email', 'Email Address', 'e.g. john@example.com']
-        ].map(([k, l, ph]) => (
-          <label className="form-group" key={k}>
-            {l}
+        <div className="form-group">
+          <label className="form-label">Full Name</label>
+          <input
+            className="form-input"
+            value={p.name}
+            onChange={e => setP({ ...p, name: e.target.value })}
+            placeholder="e.g. John Kamau"
+          />
+        </div>
 
-            <input
-              value={p[k]}
-              onChange={e =>
-                setP({
-                  ...p,
-                  [k]: e.target.value
-                })
-              }
-              placeholder={ph}
-            />
-          </label>
-        ))}
+        <div className="form-group">
+          <label className="form-label">M-Pesa Phone Number</label>
+          <input
+            className="form-input"
+            value={p.phone}
+            onChange={e => setP({ ...p, phone: e.target.value })}
+            placeholder="e.g. 0712 345 678"
+            maxLength={12}
+          />
+          <p className="input-hint">We'll send the M-Pesa STK push to this number</p>
+        </div>
       </div>
 
-      {error && (
-        <div
-          style={{
-            margin: '0 20px 16px',
-            padding: '12px 14px',
-            borderRadius: '10px',
-            background: '#fff0ed',
-            color: '#b42318',
-            fontSize: '12px',
-            lineHeight: 1.4
-          }}
-        >
-          {error}
-        </div>
-      )}
+      {error && <div className="form-error">{error}</div>}
 
-      <div className="bottom-action">
-        <button
-          className="primary wide"
-          onClick={pay}
-          disabled={loading}
-          style={{
-            opacity: loading ? 0.65 : 1
-          }}
-        >
-          <CreditCard />
-          {loading ? 'Creating order...' : 'Continue to M-Pesa'}
+      <div style={{ padding: '0 20px 28px' }}>
+        <button className="checkout-btn" onClick={pay} disabled={loading} style={{ opacity: loading ? 0.65 : 1 }}>
+          <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+            <CreditCard width={20} height={20} strokeWidth={2} />
+            {loading ? 'Creating order...' : 'Pay with M-Pesa'}
+          </span>
         </button>
       </div>
     </div>
   );
 }
 
-function Payment({ phone, total, order, back }) {
+function Payment({ phone, total, order, back, onConfirmed }) {
   const [state, setState] = useState('ready');
+  const sendingRef = useRef(false);
 
   const startPayment = async () => {
+    if (sendingRef.current) return;
+    sendingRef.current = true;
     setState('sending');
 
     try {
       await callFunction('daraja-stk-v3', {
         order_id: order?.id,
-        phone_number: phone
+        phone
       });
 
       setState('sent');
     } catch (error) {
       console.error('STK Push failed:', error);
       setState('error');
+    } finally {
+      sendingRef.current = false;
     }
   };
 
-  return (
-    <div className="page payment-page">
-      <Top title="Payment" back={back} />
+  useEffect(() => {
+    if (state !== 'sent') return;
 
-      <div className="payment">
+    let cancelled = false;
+    let attempts = 0;
+    const maxAttempts = 40;
+
+    const poll = async () => {
+      if (cancelled) return;
+      attempts += 1;
+
+      try {
+        const fresh = await fetchOrder(order.id);
+        if (fresh.status === 'paid') {
+          onConfirmed(fresh);
+          return;
+        }
+      } catch (e) {
+        console.error('Polling order status failed:', e);
+      }
+
+      if (attempts >= maxAttempts) {
+        if (!cancelled) setState('timeout');
+        return;
+      }
+      setTimeout(poll, 3000);
+    };
+
+    const timer = setTimeout(poll, 3000);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [state, order?.id]);
+
+  return (
+    <div className="page-screen payment-screen">
+      <div className="checkout-header" style={{ background: 'var(--surface)' }}>
+        <button className="back-btn" onClick={back} aria-label="Back">
+          <ArrowLeft width={20} height={20} strokeWidth={2.5} />
+        </button>
+        <h1>Payment</h1>
+      </div>
+
+      <div className="payment-content">
         <div className="mpesa-logo">
-          <CreditCard />
+          <CreditCard width={32} height={32} strokeWidth={2} />
         </div>
 
-        <h2>M-Pesa Payment</h2>
-
-        <p>
-          An STK push will be sent to your phone. Enter your
-          M-Pesa PIN to complete the payment.
+        <h2 className="payment-title">M-Pesa Payment</h2>
+        <p className="payment-subtitle">
+          {state === 'ready' && 'Tap below to send an STK push to your phone. Enter your M-Pesa PIN to complete the payment.'}
+          {state === 'sending' && 'Sending the payment request to M-Pesa...'}
+          {state === 'sent' && 'Check your phone and enter your M-Pesa PIN. This page will update automatically once payment is confirmed.'}
+          {state === 'error' && 'We could not send the M-Pesa request.'}
+          {state === 'timeout' && "We're still waiting for M-Pesa to confirm this payment."}
         </p>
 
         <div className="payment-phone">
-          <small>Sending to</small>
-          <strong>{phone}</strong>
+          <div className="payment-phone-label">Sending to</div>
+          <div className="payment-phone-number">{phone}</div>
         </div>
 
-        <div className="payment-amount">
-          <small>Amount to Pay</small>
-          <strong>{money(total)}</strong>
+        <div className="payment-amount-box">
+          <div className="payment-amount-label">Amount to Pay</div>
+          <div className="payment-amount-value">{money(total)}</div>
         </div>
 
-        {state === 'ready' && (
-          <div className="payment-box">
-            <b>Ready for STK Push</b>
-            <p>
-              Tap below to send the payment request to your
-              phone.
-            </p>
-
-            <button
-              className="primary wide"
-              onClick={startPayment}
-            >
-              Send STK Push
-            </button>
-          </div>
-        )}
-
-        {state === 'sending' && (
-          <div className="payment-box">
-            <div className="spinner" />
-            <b>Sending STK Push</b>
-            <p>Contacting M-Pesa...</p>
-          </div>
-        )}
-
-        {state === 'sent' && (
-          <div className="payment-box">
-            <div className="success-dot">
-              <Check />
+        {(state === 'sending' || state === 'sent') && (
+          <div className="stk-simulation">
+            <div className="stk-spinner" />
+            <div className="stk-simulation-title">
+              {state === 'sending' ? 'Sending STK Push' : 'Waiting for Confirmation'}
             </div>
-
-            <b>STK Push sent</b>
-
-            <p>
-              Check your phone and enter your M-Pesa PIN.
-              Your order will be confirmed after Safaricom
-              confirms the payment.
+            <p className="stk-simulation-text">
+              {state === 'sending'
+                ? 'Contacting M-Pesa...'
+                : "Your order will confirm automatically once Safaricom notifies us. Don't close this page."}
             </p>
           </div>
         )}
 
         {state === 'error' && (
-          <div className="payment-box">
-            <b>Payment request failed</b>
-
-            <p>
-              We couldn't send the M-Pesa request. Your order
-              has not been marked as paid.
+          <div className="payment-failed visible">
+            <div className="payment-failed-icon">
+              <X width={20} height={20} strokeWidth={2.5} />
+            </div>
+            <div className="payment-failed-title">Payment request failed</div>
+            <p className="payment-failed-text">
+              We couldn't send the M-Pesa request. Your order has not been marked as paid.
             </p>
+            <div className="payment-failed-actions">
+              <button className="btn-primary" onClick={() => setState('ready')}>Try Again</button>
+              <button className="btn-secondary" onClick={back}>Change Details</button>
+            </div>
+          </div>
+        )}
 
-            <button
-              className="primary wide"
-              onClick={() => setState('ready')}
-            >
-              Try Again
-            </button>
+        {state === 'timeout' && (
+          <div className="payment-failed warning visible">
+            <div className="payment-failed-icon">
+              <ArrowLeft width={20} height={20} strokeWidth={2.5} style={{ transform: 'rotate(90deg)' }} />
+            </div>
+            <div className="payment-failed-title">Still waiting on confirmation</div>
+            <p className="payment-failed-text">
+              This is taking longer than usual. If you completed the M-Pesa prompt, your order will confirm shortly.
+            </p>
+            <div className="payment-failed-actions">
+              <button className="btn-primary" onClick={() => setState('ready')}>Try Again</button>
+            </div>
+          </div>
+        )}
+
+        {state === 'ready' && (
+          <div className="payment-actions">
+            <button className="btn-primary" onClick={startPayment}>Send STK Push</button>
           </div>
         )}
       </div>
@@ -694,94 +989,161 @@ function Payment({ phone, total, order, back }) {
   );
 }
 
-function Ticket({ order, done }) {
-  return (
-    <div className="page ticket-page">
-      <div className="ticket-header">
-        <div className="checkcircle">
-          <Check />
-        </div>
+function Ticket({ order, cart, menu, totals, done }) {
+  const meal = getMealWindow();
+  const now = new Date();
+  const dateStr = `${now.getDate()} ${now.toLocaleString('en-GB', { month: 'short' })} ${now.getFullYear()}`;
+  const entries = Object.entries(cart);
 
+  return (
+    <div className="page-screen ticket-screen">
+      <div className="ticket-header">
+        <div className="ticket-success-icon">
+          <Check width={32} height={32} strokeWidth={3} color="white" />
+        </div>
         <h2>Order Confirmed</h2>
-        <p>Your order has been paid successfully.</p>
+        <p>Show this at the serving counter</p>
       </div>
 
       <div className="receipt">
-        <div className="receipt-top">
-          <b>MENSA</b>
-          <small>Pickup Code</small>
-
-          <strong className="pickup-code">
-            {order?.pickup_code || order?.code || '-----'}
-          </strong>
-
-          <small>
-            Show this code at the serving counter
-          </small>
-        </div>
-
-        <div className="receipt-totals">
-          <div className="grand">
-            <span>Total Paid</span>
-            <b>{money(order?.total_amount)}</b>
+        <div className="receipt-inner">
+          <div className="receipt-top">
+            <div className="receipt-logo">MENSA</div>
+            <div className="receipt-meta">{dateStr} &middot; {meal.name}</div>
           </div>
-        </div>
 
-        <div className="receipt-ref">
-          Order ID: {order?.id || 'Pending'}
+          <div className="receipt-code-section">
+            <div className="receipt-code-label">Pickup Code</div>
+            <div className="receipt-code">{order?.pickup_code || '-----'}</div>
+            {order?.id && (
+              <div className="receipt-meta" style={{ marginTop: 10 }}>
+                Order #{order.id.slice(0, 8).toUpperCase()}
+              </div>
+            )}
+          </div>
+
+          <div className="receipt-items">
+            {entries.map(([id, n]) => {
+              const item = menu.find(x => x.id === +id);
+              if (!item) return null;
+              return (
+                <div className="receipt-item" key={id}>
+                  <div className="receipt-item-name">
+                    <span className="receipt-item-qty">{n}</span>{item.name}
+                  </div>
+                  <span>{money(item.price * n)}</span>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="receipt-totals">
+            <div className="receipt-total-row">
+              <span>Subtotal</span>
+              <span>{money(totals.subtotal)}</span>
+            </div>
+            <div className="receipt-total-row grand">
+              <span>Total Paid</span>
+              <span>{money(order?.total_amount)}</span>
+            </div>
+          </div>
         </div>
       </div>
 
-      <div className="bottom-action">
-        <button className="primary wide" onClick={done}>
-          Back to Menu
-        </button>
+      <div style={{ padding: '24px 20px 40px', width: '100%' }}>
+        <button className="checkout-btn" onClick={done}>Back to Menu</button>
       </div>
     </div>
   );
 }
 
-function Profile({ p, setP, back }) {
+function Profile({ p, setP, back, save, error }) {
   return (
-    <div className="page">
-      <Top title="My Profile" back={back} />
+    <div className="page-screen profile-screen">
+      <div className="profile-header">
+        <button className="back-btn" onClick={back} aria-label="Back">
+          <ArrowLeft width={20} height={20} strokeWidth={2.5} />
+        </button>
+        <h1>My Profile</h1>
+      </div>
 
       <div className="profile-content">
-        <div className="avatar">
-          <CircleUserRound />
+        <div className="profile-avatar">
+          <CircleUserRound width={36} height={36} strokeWidth={1.5} />
         </div>
 
-        <div className="checkout-section">
-          <h3>Personal Information</h3>
+        <div className="profile-section">
+          <div className="profile-section-title">Personal Information</div>
 
-          {[
-            ['name', 'Full Name', 'e.g. John Kamau'],
-            ['studentId', 'Student ID Number', 'e.g. UZ-2023-004521'],
-            ['phone', 'Phone Number', 'e.g. 0712 345 678'],
-            ['email', 'Email Address', 'e.g. john@example.com']
-          ].map(([k, l, ph]) => (
-            <label className="form-group" key={k}>
-              {l}
+          <div className="profile-field">
+            <label className="profile-label">Full Name</label>
+            <input
+              className="profile-input"
+              value={p.name}
+              onChange={e => setP({ ...p, name: e.target.value })}
+              placeholder="e.g. John Kamau"
+            />
+          </div>
 
-              <input
-                value={p[k]}
-                onChange={e =>
-                  setP({
-                    ...p,
-                    [k]: e.target.value
-                  })
-                }
-                placeholder={ph}
-              />
-            </label>
-          ))}
+          <div className="profile-field">
+            <label className="profile-label">Student ID Number</label>
+            <input
+              className="profile-input"
+              value={p.studentId}
+              onChange={e => setP({ ...p, studentId: e.target.value })}
+              placeholder="e.g. UZ-2023-004521"
+            />
+            <p className="profile-hint">Your university registration number</p>
+          </div>
         </div>
 
-        <div className="bottom-action">
-          <button className="primary wide" onClick={back}>
-            Save Profile
-          </button>
+        <div className="profile-section">
+          <div className="profile-section-title">Contact Details</div>
+
+          <div className="profile-field">
+            <label className="profile-label">Phone Number</label>
+            <input
+              className="profile-input"
+              value={p.phone}
+              onChange={e => setP({ ...p, phone: e.target.value })}
+              placeholder="e.g. 0712 345 678"
+              maxLength={12}
+            />
+            <p className="profile-hint">Used for M-Pesa payments and order lookup</p>
+          </div>
+
+          <div className="profile-field">
+            <label className="profile-label">Email Address</label>
+            <input
+              className="profile-input"
+              value={p.email}
+              onChange={e => setP({ ...p, email: e.target.value })}
+              placeholder="e.g. john.kamau@uzima.ac.ke"
+            />
+            <p className="profile-hint">For receipts and account notifications</p>
+          </div>
         </div>
+
+        <div className="profile-section">
+          <div className="profile-section-title">Dietary Preference</div>
+
+          <div className="profile-field">
+            <label className="profile-label">Meal Preference</label>
+            <select
+              className="profile-select"
+              value={p.dietary}
+              onChange={e => setP({ ...p, dietary: e.target.value })}
+            >
+              <option value="standard">Standard (All Foods)</option>
+              <option value="halal">Halal Only</option>
+            </select>
+            <p className="profile-hint">Halal Only turns on the Halal filter on the menu when you save</p>
+          </div>
+        </div>
+
+        {error && <div className="form-error">{error}</div>}
+
+        <button className="profile-save-btn" onClick={save}>Save Profile</button>
       </div>
     </div>
   );

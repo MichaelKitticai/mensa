@@ -1,0 +1,139 @@
+create or replace function public.create_mensa_order(
+  p_user_id uuid,
+  p_customer_name text,
+  p_student_id text,
+  p_phone_number text,
+  p_email text,
+  p_fulfilment_type text,
+  p_pickup_location text,
+  p_items jsonb
+)
+returns table(order_id uuid, status public.order_status, total_amount numeric, pickup_code text)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_order_id uuid;
+  v_total numeric := 0;
+  v_item jsonb;
+  v_menu_id uuid;
+  v_qty integer;
+  v_menu record;
+  v_pickup_code text;
+begin
+  if p_user_id is null or p_user_id <> auth.uid() then
+    raise exception 'Unauthorized';
+  end if;
+
+  if nullif(trim(p_customer_name), '') is null then
+    raise exception 'Customer name is required';
+  end if;
+
+  if nullif(trim(p_phone_number), '') is null then
+    raise exception 'Phone number is required';
+  end if;
+
+  if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then
+    raise exception 'Order items are required';
+  end if;
+
+  v_pickup_code := lpad((floor(random() * 100000))::int::text, 5, '0');
+
+  insert into public.profiles (id, full_name, student_id, phone, email, role)
+  values (
+    p_user_id,
+    trim(p_customer_name),
+    nullif(trim(p_student_id), ''),
+    trim(p_phone_number),
+    nullif(trim(p_email), ''),
+    'student'::public.user_role
+  )
+  on conflict (id) do update set
+    full_name = excluded.full_name,
+    student_id = excluded.student_id,
+    phone = excluded.phone,
+    email = excluded.email,
+    updated_at = now();
+
+  insert into public.orders (
+    student_id,
+    customer_name,
+    customer_phone,
+    total_amount,
+    status,
+    pickup_code_hash,
+    pickup_code_expires_at,
+    pickup_code
+  )
+  values (
+    p_user_id,
+    trim(p_customer_name),
+    trim(p_phone_number),
+    0,
+    'pending_payment'::public.order_status,
+    md5(v_pickup_code),
+    now() + interval '2 hours',
+    null
+  )
+  returning id into v_order_id;
+
+  perform public.reserve_order_stock(p_items);
+
+  for v_item in select * from jsonb_array_elements(p_items)
+  loop
+    v_menu_id := (v_item->>'menu_item_id')::uuid;
+    v_qty := (v_item->>'quantity')::integer;
+
+    if v_qty is null or v_qty < 1 or v_qty > 20 then
+      raise exception 'Invalid quantity';
+    end if;
+
+    select mi.id, mi.name, mi.price, mi.active
+      into v_menu
+      from public.menu_items mi
+      join public.daily_menu dm on dm.menu_item_id = mi.id
+     where mi.id = v_menu_id
+       and mi.active = true
+       and dm.service_date = current_date
+       and dm.sold_out = false;
+
+    if not found then
+      raise exception 'Selected item is unavailable';
+    end if;
+
+    v_total := v_total + (v_menu.price * v_qty);
+
+    insert into public.order_items (
+      order_id,
+      menu_item_id,
+      item_name_snapshot,
+      unit_price_snapshot,
+      quantity,
+      line_total
+    )
+    values (
+      v_order_id,
+      v_menu.id,
+      v_menu.name,
+      v_menu.price,
+      v_qty,
+      v_menu.price * v_qty
+    );
+  end loop;
+
+  update public.orders
+     set total_amount = v_total
+   where id = v_order_id;
+
+  return query
+  select
+    v_order_id,
+    'pending_payment'::public.order_status,
+    v_total,
+    null::text;
+end;
+$$;
+
+revoke all on function public.create_mensa_order(uuid,text,text,text,text,text,text,jsonb) from public;
+grant execute on function public.create_mensa_order(uuid,text,text,text,text,text,text,jsonb) to authenticated;
