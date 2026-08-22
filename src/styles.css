@@ -223,7 +223,7 @@ button, input, select { font: inherit; }
 .modal-add-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* Verify email modal */
-.verify-modal { padding-top: 8px; }
+.verify-modal { padding-top: 8px; box-shadow: 0 -12px 32px rgba(0,0,0,0.18); border-top: 1px solid var(--border); }
 .verify-modal .modal-close { position: absolute; top: 16px; right: 16px; background: var(--background); box-shadow: none; }
 .verify-modal-title { font-size: 1.25rem; font-weight: 700; margin-bottom: 8px; margin-top: 8px; }
 .verify-modal-copy { font-size: 0.9375rem; color: var(--text-secondary); line-height: 1.5; margin-bottom: 20px; }

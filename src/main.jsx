@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import {
   callFunction, fetchMenu, fetchMyOrders, fetchOrder,
-  getAuthProfile, sendVerificationEmail, subscribeAuthChanges, syncProfileEmail
+  getAuthProfile, sendVerificationEmail, signInExistingWithMagicLink, subscribeAuthChanges, syncProfileEmail
 } from './supabase';
 import './styles.css';
 
@@ -312,8 +312,21 @@ function App() {
       await sendVerificationEmail({ name, email });
       setVerifyStage('sent');
     } catch (error) {
-      console.error('Verification email failed:', error);
-      setVerifyError(error?.message || 'Could not send verification email. Please try again.');
+      const alreadyRegistered = error?.code === 'email_exists' ||
+        /already.*registered/i.test(error?.message || '');
+
+      if (alreadyRegistered) {
+        try {
+          await signInExistingWithMagicLink(email);
+          setVerifyStage('sent');
+        } catch (signInError) {
+          console.error('Sign-in link failed:', signInError);
+          setVerifyError(signInError?.message || 'Could not send a sign-in link. Please try again.');
+        }
+      } else {
+        console.error('Verification email failed:', error);
+        setVerifyError(error?.message || 'Could not send verification email. Please try again.');
+      }
     } finally {
       setVerifySending(false);
     }

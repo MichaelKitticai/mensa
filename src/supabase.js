@@ -115,6 +115,12 @@ export async function sendVerificationEmail({ name, email }) {
   return data;
 }
 
+export async function signInExistingWithMagicLink(email) {
+  const client = getSupabase();
+  const { error } = await client.auth.signInWithOtp({ email });
+  if (error) throw error;
+}
+
 export async function syncProfileEmail(email) {
   const client = getSupabase();
   const session = await ensureSession();
