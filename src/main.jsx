@@ -5,7 +5,10 @@ import {
   CreditCard, Flame, Heart, House, Leaf, MapPin, Minus, Moon, Plus, Search,
   ShoppingBag, Soup, Sun, Trash2, Utensils, UserRound, Wallet, X
 } from 'lucide-react';
-import { callFunction, fetchMenu, fetchOrder } from './supabase';
+import {
+  callFunction, fetchMenu, fetchMyOrders, fetchOrder,
+  getAuthProfile, sendVerificationEmail, subscribeAuthChanges, syncProfileEmail
+} from './supabase';
 import './styles.css';
 
 // Menu is fetched live from Supabase (see fetchMenu in supabase.js) rather
@@ -27,6 +30,49 @@ function getMealWindow() {
   if (hour >= 6 && hour < 11) return { name: 'Breakfast', until: '11:00 AM' };
   if (hour >= 11 && hour < 16) return { name: 'Lunch', until: '4:00 PM' };
   return { name: 'Dinner', until: '10:00 PM' };
+}
+
+// Suggests a few combos (main + side + extra, falling back to pairs for
+// small budgets) that fit within the given budget, sorted to prefer more
+// items and better budget utilization. Capped at 6 suggestions.
+function generateCombos(items, budget) {
+  const mains = items.filter(i => i.cat === 'mains');
+  const sides = items.filter(i => i.cat === 'sides');
+  const extras = items.filter(i => i.cat === 'drinks' || i.cat === 'extras');
+
+  const combos = [];
+
+  for (const main of mains) {
+    for (const side of sides) {
+      for (const extra of extras) {
+        const total = main.price + side.price + extra.price;
+        if (total <= budget) combos.push({ items: [main, side, extra], total });
+      }
+    }
+  }
+  for (const main of mains) {
+    for (const side of sides) {
+      const total = main.price + side.price;
+      if (total <= budget) combos.push({ items: [main, side], total });
+    }
+    for (const extra of extras) {
+      const total = main.price + extra.price;
+      if (total <= budget) combos.push({ items: [main, extra], total });
+    }
+  }
+
+  combos.sort((a, b) => (b.items.length - a.items.length) || (b.total - a.total));
+
+  const seen = new Set();
+  const unique = [];
+  for (const combo of combos) {
+    const key = combo.items.map(i => i.id).sort((a, b) => a - b).join('-');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(combo);
+    if (unique.length >= 6) break;
+  }
+  return unique;
 }
 
 function DietaryIcon({ kind }) {
@@ -123,6 +169,15 @@ function App() {
   const [cat, setCat] = useState('all');
   const [servingView, setServingView] = useState('prepared');
   const [q, setQ] = useState('');
+  const [budgetInput, setBudgetInput] = useState('');
+  const [budgetView, setBudgetView] = useState('combo');
+  const [authProfile, setAuthProfile] = useState({ verified: false, email: '', name: '' });
+  const [verifyModal, setVerifyModal] = useState(null); // { kind: 'save', id } | { kind: 'combo', combo } | { kind: 'notify' }
+  const [notifyOnReady, setNotifyOnReady] = useState(false);
+  const [verifyStage, setVerifyStage] = useState('form'); // 'form' | 'sent'
+  const [verifyForm, setVerifyForm] = useState({ name: '', email: '' });
+  const [verifySending, setVerifySending] = useState(false);
+  const [verifyError, setVerifyError] = useState('');
   const [filters, setFilters] = useState({
     halal: false,
     spicy: false,
@@ -139,6 +194,151 @@ function App() {
   const [order, setOrder] = useState(null);
   const [creatingOrder, setCreatingOrder] = useState(false);
   const [orderError, setOrderError] = useState('');
+  const [myOrders, setMyOrders] = useState([]);
+  const [myOrdersLoading, setMyOrdersLoading] = useState(false);
+  const [myOrdersError, setMyOrdersError] = useState('');
+  const [savedIds, setSavedIds] = useState(() => {
+    try {
+      const stored = JSON.parse(localStorage.getItem('mensa_saved_items') || '[]');
+      return new Set(stored);
+    } catch {
+      return new Set();
+    }
+  });
+
+  useEffect(() => {
+    localStorage.setItem('mensa_saved_items', JSON.stringify([...savedIds]));
+  }, [savedIds]);
+
+  const toggleSaved = id =>
+    setSavedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  useEffect(() => {
+    let cancelled = false;
+
+    getAuthProfile()
+      .then(p => { if (!cancelled && p) setAuthProfile(p); })
+      .catch(() => {});
+
+    const unsubscribe = subscribeAuthChanges((event, session) => {
+      if (session?.user) {
+        setAuthProfile({
+          verified: Boolean(session.user.email_confirmed_at),
+          email: session.user.email || '',
+          name: session.user.user_metadata?.full_name || ''
+        });
+      }
+    });
+
+    return () => { cancelled = true; unsubscribe(); };
+  }, []);
+
+  useEffect(() => {
+    if (!authProfile.verified || !authProfile.email) return;
+    syncProfileEmail(authProfile.email).catch(() => {});
+  }, [authProfile.verified, authProfile.email]);
+
+  const closeVerifyModal = () => {
+    setVerifyModal(null);
+    setVerifyStage('form');
+    setVerifyForm({ name: '', email: '' });
+    setVerifyError('');
+  };
+
+  useEffect(() => {
+    if (!authProfile.verified || !verifyModal) return;
+    const pending = verifyModal;
+    closeVerifyModal();
+    if (pending.kind === 'save') toggleSaved(pending.id);
+    if (pending.kind === 'combo') runOrderCombo(pending.combo);
+    if (pending.kind === 'notify') setNotifyOnReady(true);
+  }, [authProfile.verified]);
+
+  useEffect(() => {
+    if (!verifyModal || verifyStage !== 'sent') return;
+    const recheck = () => {
+      getAuthProfile().then(p => { if (p) setAuthProfile(p); }).catch(() => {});
+    };
+    document.addEventListener('visibilitychange', recheck);
+    window.addEventListener('focus', recheck);
+    return () => {
+      document.removeEventListener('visibilitychange', recheck);
+      window.removeEventListener('focus', recheck);
+    };
+  }, [verifyModal, verifyStage]);
+
+  const requestSaved = id => {
+    if (authProfile.verified) { toggleSaved(id); return; }
+    setVerifyModal({ kind: 'save', id });
+  };
+
+  const runOrderCombo = combo => {
+    combo.items.forEach(i => change(i.id, 1));
+    setCartSheetOpen(true);
+  };
+
+  const requestOrderCombo = combo => {
+    if (authProfile.verified) { runOrderCombo(combo); return; }
+    setVerifyModal({ kind: 'combo', combo });
+  };
+
+  const requestNotifyToggle = () => {
+    if (notifyOnReady) { setNotifyOnReady(false); return; }
+    if (authProfile.verified) { setNotifyOnReady(true); return; }
+    setVerifyModal({ kind: 'notify' });
+  };
+
+  const submitVerification = async () => {
+    const name = verifyForm.name.trim();
+    const email = verifyForm.email.trim();
+
+    if (!name || !email) {
+      setVerifyError('Please enter your name and email.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setVerifyError('Enter a valid email address.');
+      return;
+    }
+
+    setVerifySending(true);
+    setVerifyError('');
+    try {
+      await sendVerificationEmail({ name, email });
+      setVerifyStage('sent');
+    } catch (error) {
+      console.error('Verification email failed:', error);
+      setVerifyError(error?.message || 'Could not send verification email. Please try again.');
+    } finally {
+      setVerifySending(false);
+    }
+  };
+
+  useEffect(() => {
+    if (screen !== 'orders') return;
+    let cancelled = false;
+    setMyOrdersLoading(true);
+    setMyOrdersError('');
+
+    fetchMyOrders()
+      .then(data => {
+        if (!cancelled) setMyOrders(data);
+      })
+      .catch(error => {
+        console.error('Failed to load orders:', error);
+        if (!cancelled) setMyOrdersError("We couldn't load your orders. Please try again.");
+      })
+      .finally(() => {
+        if (!cancelled) setMyOrdersLoading(false);
+      });
+
+    return () => { cancelled = true; };
+  }, [screen]);
 
   useEffect(() => {
     let cancelled = false;
@@ -245,7 +445,8 @@ function App() {
         items: Object.entries(cart).map(([id, quantity]) => ({
           menu_item_id: Number(id),
           quantity: Number(quantity)
-        }))
+        })),
+        notify_on_ready: notifyOnReady && authProfile.verified
       });
 
       setOrder({ ...result, id: result.order_id });
@@ -289,6 +490,20 @@ function App() {
           pay={createOrder}
           loading={creatingOrder}
           error={orderError}
+          notifyOnReady={notifyOnReady}
+          onToggleNotify={requestNotifyToggle}
+          notifyVerified={authProfile.verified}
+        />
+
+        <VerifyModal
+          open={Boolean(verifyModal)}
+          stage={verifyStage}
+          form={verifyForm}
+          setForm={setVerifyForm}
+          error={verifyError}
+          sending={verifySending}
+          onSubmit={submitVerification}
+          onClose={closeVerifyModal}
         />
       </div>
     );
@@ -344,12 +559,304 @@ function App() {
     );
   }
 
-  if (screen === 'orders' || screen === 'budget' || screen === 'saved') {
-    const titles = { orders: 'Orders', budget: 'Budget', saved: 'Saved' };
-    const icons = { orders: Soup, budget: Wallet, saved: Heart };
+  if (screen === 'orders') {
     return (
       <div className="app">
-        <ComingSoon title={titles[screen]} icon={icons[screen]} />
+        <div className="page-screen">
+          <div className="header">
+            <div className="header-top">
+              <div className="header-location">
+                <Soup width={18} height={18} strokeWidth={2.5} />
+                Your Orders
+              </div>
+            </div>
+          </div>
+
+          <div className="orders-content">
+            {myOrdersLoading && (
+              <div className="empty-menu">
+                <p>Loading your orders...</p>
+              </div>
+            )}
+
+            {!myOrdersLoading && myOrdersError && (
+              <div className="empty-menu">
+                <p>{myOrdersError}</p>
+              </div>
+            )}
+
+            {!myOrdersLoading && !myOrdersError && myOrders.length === 0 && (
+              <div className="empty-menu">
+                <p>You haven't ordered anything yet.</p>
+              </div>
+            )}
+
+            {!myOrdersLoading && !myOrdersError && myOrders.map(o => (
+              <OrderCard key={o.id} order={o} />
+            ))}
+          </div>
+        </div>
+
+        <BottomNav active={activeNav} onNavigate={navigate} />
+      </div>
+    );
+  }
+
+  if (screen === 'saved') {
+    const savedItems = menu.filter(i => savedIds.has(i.id));
+
+    return (
+      <div className="app">
+        <div className="page-screen">
+          <div className="header">
+            <div className="header-top">
+              <div className="header-location">
+                <Heart width={18} height={18} strokeWidth={2.5} />
+                Saved
+              </div>
+            </div>
+          </div>
+
+          <div className="menu-content">
+            {savedItems.length === 0 ? (
+              <div className="empty-menu">
+                <p>Tap the heart on any food item to save it here for later.</p>
+              </div>
+            ) : (
+              <div className="menu-section">
+                {savedItems.map(i => (
+                  <Food key={i.id} i={i} n={cart[i.id] || 0} change={change} open={() => openModal(i)} />
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className={`cart-bar${totals.count > 0 ? ' visible' : ''}`}>
+            <button className="cart-btn" onClick={() => setCartSheetOpen(true)}>
+              <span className="cart-btn-left">
+                <ShoppingBag width={20} height={20} strokeWidth={2} />
+                <span className="cart-btn-count">
+                  {totals.count} {totals.count === 1 ? 'item' : 'items'}
+                </span>
+              </span>
+              <span className="cart-btn-price">{money(totals.subtotal)}</span>
+            </button>
+          </div>
+        </div>
+
+        <CartSheet
+          open={cartSheetOpen}
+          cart={cart}
+          menu={menu}
+          totals={totals}
+          change={change}
+          close={() => setCartSheetOpen(false)}
+          checkout={() => {
+            setCartSheetOpen(false);
+            setScreen('checkout');
+          }}
+        />
+
+        <FoodModal
+          open={modalOpen}
+          item={modalItem}
+          qty={modalQty}
+          setQty={setModalQty}
+          close={closeModal}
+          add={addModalItemToCart}
+          saved={modalItem ? savedIds.has(modalItem.id) : false}
+          toggleSaved={requestSaved}
+        />
+
+        <VerifyModal
+          open={Boolean(verifyModal)}
+          stage={verifyStage}
+          form={verifyForm}
+          setForm={setVerifyForm}
+          error={verifyError}
+          sending={verifySending}
+          onSubmit={submitVerification}
+          onClose={closeVerifyModal}
+        />
+
+        <BottomNav active={activeNav} onNavigate={navigate} />
+      </div>
+    );
+  }
+
+  if (screen === 'budget') {
+    const budgetValue = Number(budgetInput);
+    const hasBudget = budgetInput.trim() !== '' && budgetValue > 0;
+    const availableItems = menu.filter(i => !i.soldOut);
+    const withinBudget = hasBudget
+      ? availableItems.filter(i => i.price <= budgetValue).sort((a, b) => a.price - b.price)
+      : [];
+    const stretchMax = budgetValue * 1.4;
+    const stretchItems = hasBudget
+      ? availableItems.filter(i => i.price > budgetValue && i.price <= stretchMax).sort((a, b) => a.price - b.price)
+      : [];
+    const combos = hasBudget ? generateCombos(availableItems, budgetValue) : [];
+
+    return (
+      <div className="app">
+        <div className="page-screen">
+          <div className="header">
+            <div className="header-top">
+              <div className="header-location">
+                <Wallet width={18} height={18} strokeWidth={2.5} />
+                Budget Finder
+              </div>
+              <button className="icon-btn" aria-label="Account" onClick={() => setScreen('profile')}>
+                <CircleUserRound width={20} height={20} strokeWidth={2} />
+              </button>
+            </div>
+
+            <p className="budget-hint">We'll show what fits your budget, then a few things worth stretching for.</p>
+
+            <div className="budget-input-row">
+              <span className="budget-input-prefix">KES</span>
+              <input
+                type="number"
+                inputMode="numeric"
+                min="0"
+                className="budget-input"
+                placeholder="e.g. 200"
+                value={budgetInput}
+                onChange={e => setBudgetInput(e.target.value)}
+              />
+            </div>
+          </div>
+
+          {hasBudget && (
+            <div className="serving-toggle">
+              <button
+                className={`serving-toggle-btn${budgetView === 'combo' ? ' active' : ''}`}
+                onClick={() => setBudgetView('combo')}
+              >
+                {budgetView === 'combo' && <Check width={14} height={14} strokeWidth={3} />}
+                Meal Combo
+              </button>
+              <button
+                className={`serving-toggle-btn${budgetView === 'singles' ? ' active' : ''}`}
+                onClick={() => setBudgetView('singles')}
+              >
+                {budgetView === 'singles' && <Check width={14} height={14} strokeWidth={3} />}
+                Singles
+              </button>
+            </div>
+          )}
+
+          <div className="menu-content">
+            {!hasBudget && (
+              <div className="empty-menu">
+                <p>Enter your budget above to see what you can order.</p>
+              </div>
+            )}
+
+            {hasBudget && budgetView === 'combo' && (
+              combos.length === 0 ? (
+                <div className="empty-menu">
+                  <p>No combos fit that budget yet — try raising it a little, or check Singles instead.</p>
+                </div>
+              ) : (
+                <div className="combo-list">
+                  {combos.map((combo, idx) => (
+                    <ComboCard key={idx} combo={combo} onOrder={() => requestOrderCombo(combo)} />
+                  ))}
+                </div>
+              )
+            )}
+
+            {hasBudget && budgetView === 'singles' && withinBudget.length === 0 && stretchItems.length === 0 && (
+              <div className="empty-menu">
+                <p>Nothing fits that budget right now.</p>
+              </div>
+            )}
+
+            {hasBudget && budgetView === 'singles' && withinBudget.length > 0 && (
+              <>
+                <div className="section-header">
+                  <h2 className="section-title">Within {money(budgetValue)}</h2>
+                  <span className="section-count">{withinBudget.length} items</span>
+                </div>
+                <div className="menu-section">
+                  {withinBudget.map(i => (
+                    <Food key={i.id} i={i} n={cart[i.id] || 0} change={change} open={() => openModal(i)} />
+                  ))}
+                </div>
+              </>
+            )}
+
+            {hasBudget && budgetView === 'singles' && stretchItems.length > 0 && (
+              <>
+                <div className="section-header">
+                  <h2 className="section-title">A little more, worth it</h2>
+                  <span className="section-count">{stretchItems.length} items</span>
+                </div>
+                <div className="menu-section">
+                  {stretchItems.map(i => (
+                    <Food key={i.id} i={i} n={cart[i.id] || 0} change={change} open={() => openModal(i)} />
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+
+          <div className={`cart-bar${totals.count > 0 ? ' visible' : ''}`}>
+            <button className="cart-btn" onClick={() => setCartSheetOpen(true)}>
+              <span className="cart-btn-left">
+                <ShoppingBag width={20} height={20} strokeWidth={2} />
+                <span className="cart-btn-count">
+                  {totals.count} {totals.count === 1 ? 'item' : 'items'}
+                </span>
+              </span>
+              <span className="cart-btn-price">
+                {hasBudget
+                  ? (totals.subtotal > budgetValue
+                      ? `${money(totals.subtotal - budgetValue)} over`
+                      : `${money(budgetValue - totals.subtotal)} left`)
+                  : money(totals.subtotal)}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <CartSheet
+          open={cartSheetOpen}
+          cart={cart}
+          menu={menu}
+          totals={totals}
+          change={change}
+          close={() => setCartSheetOpen(false)}
+          checkout={() => {
+            setCartSheetOpen(false);
+            setScreen('checkout');
+          }}
+          budget={hasBudget ? budgetValue : undefined}
+        />
+
+        <FoodModal
+          open={modalOpen}
+          item={modalItem}
+          qty={modalQty}
+          setQty={setModalQty}
+          close={closeModal}
+          add={addModalItemToCart}
+          saved={modalItem ? savedIds.has(modalItem.id) : false}
+          toggleSaved={requestSaved}
+        />
+
+        <VerifyModal
+          open={Boolean(verifyModal)}
+          stage={verifyStage}
+          form={verifyForm}
+          setForm={setVerifyForm}
+          error={verifyError}
+          sending={verifySending}
+          onSubmit={submitVerification}
+          onClose={closeVerifyModal}
+        />
+
         <BottomNav active={activeNav} onNavigate={navigate} />
       </div>
     );
@@ -362,9 +869,9 @@ function App() {
       <div className="page-screen">
         <div className="header">
           <div className="header-top">
-            <div className="header-location">
-              <MapPin width={18} height={18} strokeWidth={2.5} />
-              Kadi University Dining Hall
+            <div className="header-location header-brand">
+              <span className="brand-mark">M</span>
+              Mensa
             </div>
 
             <div className="header-actions">
@@ -527,9 +1034,90 @@ function App() {
         setQty={setModalQty}
         close={closeModal}
         add={addModalItemToCart}
+        saved={modalItem ? savedIds.has(modalItem.id) : false}
+        toggleSaved={requestSaved}
+      />
+
+      <VerifyModal
+        open={Boolean(verifyModal)}
+        stage={verifyStage}
+        form={verifyForm}
+        setForm={setVerifyForm}
+        error={verifyError}
+        sending={verifySending}
+        onSubmit={submitVerification}
+        onClose={closeVerifyModal}
       />
 
       <BottomNav active={activeNav} onNavigate={navigate} />
+    </div>
+  );
+}
+
+const ORDER_STATUS_META = {
+  pending_payment: { label: 'Payment pending', tone: 'warning' },
+  paid: { label: 'Being prepared', tone: 'warning' },
+  ready: { label: 'Ready for pickup', tone: 'success' },
+  served: { label: 'Picked up', tone: 'neutral' },
+  cancelled: { label: 'Cancelled', tone: 'danger' },
+  expired: { label: 'Expired', tone: 'danger' }
+};
+
+function ComboCard({ combo, onOrder }) {
+  return (
+    <div className="combo-card">
+      <div className="combo-card-items">
+        {combo.items.map(i => (
+          <div className="combo-card-item" key={i.id}>
+            <div className="combo-card-thumb"><FoodImage item={i} iconSize={18} /></div>
+            <span className="combo-card-item-name">{i.name}</span>
+            <span className="combo-card-item-price">{money(i.price)}</span>
+          </div>
+        ))}
+      </div>
+      <div className="combo-card-footer">
+        <span className="combo-card-total">{money(combo.total)}</span>
+        <button className="combo-card-btn" onClick={onOrder}>Order This Combo</button>
+      </div>
+    </div>
+  );
+}
+
+function OrderCard({ order }) {
+  const meta = ORDER_STATUS_META[order.status] || { label: order.status, tone: 'neutral' };
+  const dateStr = new Date(order.created_at).toLocaleString('en-GB', {
+    day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
+  });
+  const showCode = (order.status === 'paid' || order.status === 'ready') && order.pickup_code;
+  const items = order.order_items || [];
+
+  return (
+    <div className="order-card">
+      <div className="order-card-top">
+        <span className="order-card-date">{dateStr}</span>
+        <span className={`order-status-pill ${meta.tone}`}>{meta.label}</span>
+      </div>
+
+      <div className="order-card-items">
+        {items.map((it, idx) => (
+          <div className="order-card-item" key={idx}>
+            <span><span className="order-card-item-qty">{it.quantity}x</span>{it.item_name_snapshot}</span>
+            <span>{money(it.unit_price_snapshot * it.quantity)}</span>
+          </div>
+        ))}
+      </div>
+
+      <div className="order-card-total">
+        <span>Total</span>
+        <strong>{money(order.total_amount)}</strong>
+      </div>
+
+      {showCode && (
+        <div className="order-card-code">
+          <span className="order-card-code-label">Pickup Code</span>
+          <span className="order-card-code-value">{order.pickup_code}</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -583,7 +1171,65 @@ function Food({ i, n, change, open }) {
   );
 }
 
-function FoodModal({ open, item, qty, setQty, close, add }) {
+function VerifyModal({ open, stage, form, setForm, error, sending, onSubmit, onClose }) {
+  return (
+    <>
+      <div className={`modal-overlay${open ? ' visible' : ''}`} onClick={onClose} />
+      <div className={`modal verify-modal${open ? ' visible' : ''}`}>
+        <button className="modal-close" onClick={onClose} aria-label="Close">
+          <X width={18} height={18} strokeWidth={2.5} />
+        </button>
+
+        <div className="modal-body">
+          {stage === 'form' ? (
+            <>
+              <div className="verify-modal-title">Verify your email</div>
+              <p className="verify-modal-copy">
+                Saving food and ordering combos need a verified email — just once, takes a minute.
+              </p>
+
+              <label className="verify-field">
+                <span>Name</span>
+                <input
+                  type="text"
+                  value={form.name}
+                  onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
+                  placeholder="Your full name"
+                />
+              </label>
+
+              <label className="verify-field">
+                <span>Email</span>
+                <input
+                  type="email"
+                  value={form.email}
+                  onChange={e => setForm(f => ({ ...f, email: e.target.value }))}
+                  placeholder="you@example.com"
+                />
+              </label>
+
+              {error && <div className="verify-modal-error">{error}</div>}
+
+              <button className="checkout-btn" disabled={sending} onClick={onSubmit}>
+                {sending ? 'Sending…' : 'Send Verification Link'}
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="verify-modal-title">Check your email</div>
+              <p className="verify-modal-copy">
+                We sent a link to <b>{form.email}</b>. Tap it and you're verified — no code
+                needed. Come back to this tab once you have.
+              </p>
+            </>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function FoodModal({ open, item, qty, setQty, close, add, saved, toggleSaved }) {
   return (
     <>
       <div className={`modal-overlay${open ? ' visible' : ''}`} onClick={close} />
@@ -592,6 +1238,13 @@ function FoodModal({ open, item, qty, setQty, close, add }) {
           <>
             <div className="modal-image">
               <FoodImage item={item} iconSize={56} />
+              <button
+                className={`modal-save-btn${saved ? ' saved' : ''}`}
+                onClick={() => toggleSaved(item.id)}
+                aria-label={saved ? 'Remove from saved' : 'Save for later'}
+              >
+                <Heart width={18} height={18} strokeWidth={2.5} fill={saved ? 'currentColor' : 'none'} />
+              </button>
               <button className="modal-close" onClick={close} aria-label="Close">
                 <X width={18} height={18} strokeWidth={2.5} />
               </button>
@@ -663,7 +1316,7 @@ function FoodModal({ open, item, qty, setQty, close, add }) {
   );
 }
 
-function CartSheet({ open, cart, menu, totals, change, close, checkout }) {
+function CartSheet({ open, cart, menu, totals, change, close, checkout, budget }) {
   const entries = Object.entries(cart);
 
   return (
@@ -730,6 +1383,16 @@ function CartSheet({ open, cart, menu, totals, change, close, checkout }) {
             <span className="summary-label">Total</span>
             <span className="summary-value">{money(totals.subtotal)}</span>
           </div>
+          {typeof budget === 'number' && budget > 0 && (
+            <div className="summary-row budget-remaining">
+              <span className="summary-label">Remaining from your budget</span>
+              <span className={`summary-value${totals.subtotal > budget ? ' over' : ''}`}>
+                {totals.subtotal > budget
+                  ? `${money(totals.subtotal - budget)} over`
+                  : money(budget - totals.subtotal)}
+              </span>
+            </div>
+          )}
           <button
             className="checkout-btn"
             disabled={entries.length === 0}
@@ -743,7 +1406,7 @@ function CartSheet({ open, cart, menu, totals, change, close, checkout }) {
   );
 }
 
-function Checkout({ cart, menu, totals, p, setP, back, pay, loading, error }) {
+function Checkout({ cart, menu, totals, p, setP, back, pay, loading, error, notifyOnReady, onToggleNotify, notifyVerified }) {
   return (
     <div className="page-screen">
       <Top title="Checkout" back={back} />
@@ -829,6 +1492,25 @@ function Checkout({ cart, menu, totals, p, setP, back, pay, loading, error }) {
           />
           <p className="input-hint">We'll send the M-Pesa STK push to this number</p>
         </div>
+
+        <label className="notify-toggle-row">
+          <span className="notify-toggle-copy">
+            <span className="notify-toggle-title">Email me when my order is ready</span>
+            <span className="notify-toggle-sub">
+              {notifyOnReady && notifyVerified
+                ? "You'll get an email the moment staff pack your order."
+                : 'Optional — needs a quick one-time email verification.'}
+            </span>
+          </span>
+          <span
+            className={`notify-toggle-switch${notifyOnReady && notifyVerified ? ' on' : ''}`}
+            role="switch"
+            aria-checked={notifyOnReady && notifyVerified}
+            onClick={onToggleNotify}
+          >
+            <span className="notify-toggle-knob" />
+          </span>
+        </label>
       </div>
 
       {error && <div className="form-error">{error}</div>}
@@ -994,15 +1676,45 @@ function Ticket({ order, cart, menu, totals, done }) {
   const now = new Date();
   const dateStr = `${now.getDate()} ${now.toLocaleString('en-GB', { month: 'short' })} ${now.getFullYear()}`;
   const entries = Object.entries(cart);
+  const [liveStatus, setLiveStatus] = useState(order?.status);
+
+  useEffect(() => {
+    setLiveStatus(order?.status);
+  }, [order?.id]);
+
+  useEffect(() => {
+    if (liveStatus !== 'paid' || !order?.id) return;
+
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const fresh = await fetchOrder(order.id);
+        if (!cancelled && fresh.status !== liveStatus) setLiveStatus(fresh.status);
+      } catch (e) {
+        console.error('Ticket status poll failed:', e);
+      }
+    };
+
+    const interval = setInterval(poll, 8000);
+    return () => { cancelled = true; clearInterval(interval); };
+  }, [liveStatus, order?.id]);
+
+  const isReady = liveStatus === 'ready';
 
   return (
     <div className="page-screen ticket-screen">
       <div className="ticket-header">
-        <div className="ticket-success-icon">
-          <Check width={32} height={32} strokeWidth={3} color="white" />
+        <div className={`ticket-success-icon${isReady ? '' : ' preparing'}`}>
+          {isReady
+            ? <Check width={32} height={32} strokeWidth={3} color="white" />
+            : <Soup width={28} height={28} strokeWidth={2} color="white" />}
         </div>
-        <h2>Order Confirmed</h2>
-        <p>Show this at the serving counter</p>
+        <h2>{isReady ? 'Ready for Pickup!' : 'Order Confirmed'}</h2>
+        <p>
+          {isReady
+            ? 'Show this at the serving counter'
+            : "We're preparing your order — this updates automatically once it's packed"}
+        </p>
       </div>
 
       <div className="receipt">
@@ -1010,6 +1722,10 @@ function Ticket({ order, cart, menu, totals, done }) {
           <div className="receipt-top">
             <div className="receipt-logo">MENSA</div>
             <div className="receipt-meta">{dateStr} &middot; {meal.name}</div>
+          </div>
+
+          <div className={`ticket-status-banner${isReady ? ' ready' : ''}`}>
+            {isReady ? 'Ready for pickup' : 'Being prepared — not ready yet'}
           </div>
 
           <div className="receipt-code-section">

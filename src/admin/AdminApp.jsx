@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Eye, EyeOff } from 'lucide-react';
 import {
   getStaffSession,
   onStaffAuthChange,
@@ -17,6 +18,32 @@ const ROLE_LABELS = {
   counter_staff: 'Counter Staff',
   kitchen_staff: 'Kitchen Staff'
 };
+
+function PasswordInput({ value, onChange, placeholder, disabled, minLength }) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className="password-field-wrap">
+      <input
+        type={visible ? 'text' : 'password'}
+        required
+        minLength={minLength}
+        placeholder={placeholder}
+        value={value}
+        onChange={onChange}
+        disabled={disabled}
+      />
+      <button
+        type="button"
+        className="password-toggle-btn"
+        onClick={() => setVisible(v => !v)}
+        disabled={disabled}
+        aria-label={visible ? 'Hide password' : 'Show password'}
+      >
+        {visible ? <EyeOff size={18} /> : <Eye size={18} />}
+      </button>
+    </div>
+  );
+}
 
 function ForgotPasswordForm({ onBack }) {
   const [email, setEmail] = useState('');
@@ -108,9 +135,7 @@ function LoginScreen() {
                 onChange={e => setEmail(e.target.value)}
                 disabled={state === 'signing_in'}
               />
-              <input
-                type="password"
-                required
+              <PasswordInput
                 placeholder="Password"
                 value={password}
                 onChange={e => setPassword(e.target.value)}
@@ -121,7 +146,12 @@ function LoginScreen() {
               </button>
             </form>
             {error && <div className="admin-auth-error">{error}</div>}
-            <button type="button" onClick={() => setMode('forgot')} style={{ marginTop: 12 }}>
+            <button
+              type="button"
+              className="admin-auth-secondary-btn"
+              onClick={() => setMode('forgot')}
+              style={{ marginTop: 12 }}
+            >
               Forgot password?
             </button>
           </>
@@ -164,18 +194,14 @@ function SetNewPasswordScreen({ onDone }) {
         <h1>Set a new password</h1>
         <p>Choose a password for your Mensa Staff account.</p>
         <form onSubmit={submit}>
-          <input
-            type="password"
-            required
+          <PasswordInput
             minLength={8}
             placeholder="New password"
             value={password}
             onChange={e => setPassword(e.target.value)}
             disabled={state === 'saving'}
           />
-          <input
-            type="password"
-            required
+          <PasswordInput
             minLength={8}
             placeholder="Confirm password"
             value={confirm}
@@ -263,24 +289,38 @@ export default function AdminApp() {
     await signOutStaff();
   };
 
+  const [viewAs, setViewAs] = useState('admin');
+  useEffect(() => {
+    if (profile) setViewAs(profile.role);
+  }, [profile?.id]);
+
   if (status === 'loading') return <div className="admin-auth-shell" />;
   if (status === 'signed_out') return <LoginScreen />;
   if (status === 'recovery') return <SetNewPasswordScreen onDone={handleRecoveryDone} />;
   if (status === 'unauthorized') return <UnauthorizedScreen onSignOut={handleSignOut} />;
+
+  const isAdmin = profile.role === 'admin';
 
   return (
     <div className="admin-shell">
       <header className="admin-header">
         <div className="admin-header-title">Mensa Staff</div>
         <div className="admin-header-user">
+          {isAdmin && (
+            <select className="view-as-select" value={viewAs} onChange={e => setViewAs(e.target.value)}>
+              <option value="admin">View: Admin</option>
+              <option value="counter_staff">View: Counter Staff</option>
+              <option value="kitchen_staff">View: Kitchen Staff</option>
+            </select>
+          )}
           <span>{profile.full_name || 'Staff'} · {ROLE_LABELS[profile.role]}</span>
           <button onClick={handleSignOut}>Sign out</button>
         </div>
       </header>
-      <main className={profile.role === 'admin' ? 'admin-main admin-main--full' : 'admin-main'}>
-        {profile.role === 'counter_staff' && <CounterStaffDashboard />}
-        {profile.role === 'admin' && <AdminDashboard currentUserId={profile.id} />}
-        {profile.role === 'kitchen_staff' && <KitchenStaffDashboard />}
+      <main className={viewAs === 'admin' ? 'admin-main admin-main--full' : 'admin-main'}>
+        {viewAs === 'counter_staff' && <CounterStaffDashboard />}
+        {viewAs === 'admin' && <AdminDashboard currentUserId={profile.id} />}
+        {viewAs === 'kitchen_staff' && <KitchenStaffDashboard />}
       </main>
     </div>
   );

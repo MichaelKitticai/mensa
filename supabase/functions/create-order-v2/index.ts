@@ -73,6 +73,7 @@ Deno.serve(async (req) => {
       p_fulfilment_type: body.fulfilment_type || "pickup",
       p_pickup_location: body.pickup_location || "Dining Hall Counter",
       p_items: items,
+      p_notify_on_ready: Boolean(body.notify_on_ready),
     });
 
     if (error) {

@@ -79,6 +79,48 @@ export async function callFunction(
   return data;
 }
 
+export async function getAuthProfile() {
+  const client = getSupabase();
+  const {
+    data: { user }
+  } = await client.auth.getUser();
+
+  if (!user) return null;
+
+  return {
+    verified: Boolean(user.email_confirmed_at),
+    email: user.email || '',
+    name: user.user_metadata?.full_name || ''
+  };
+}
+
+export function subscribeAuthChanges(callback) {
+  const client = getSupabase();
+  const {
+    data: { subscription }
+  } = client.auth.onAuthStateChange((event, session) => callback(event, session));
+  return () => subscription.unsubscribe();
+}
+
+export async function sendVerificationEmail({ name, email }) {
+  const client = getSupabase();
+  await ensureSession();
+
+  const { data, error } = await client.auth.updateUser({
+    email,
+    data: { full_name: name }
+  });
+
+  if (error) throw error;
+  return data;
+}
+
+export async function syncProfileEmail(email) {
+  const client = getSupabase();
+  const session = await ensureSession();
+  await client.from('profiles').update({ email }).eq('id', session.user.id);
+}
+
 export async function fetchMenu() {
   const client = getSupabase();
   const today = new Date().toISOString().slice(0, 10);
@@ -201,6 +243,23 @@ export async function fetchOrder(orderId) {
   return data;
 }
 
+export async function fetchMyOrders() {
+  const client = getSupabase();
+  const session = await ensureSession();
+
+  const { data, error } = await client
+    .from('orders')
+    .select(
+      `id, status, total_amount, pickup_code, created_at,
+       order_items ( item_name_snapshot, quantity, unit_price_snapshot )`
+    )
+    .eq('student_id', session.user.id)
+    .order('created_at', { ascending: false });
+
+  if (error) throw error;
+  return data;
+}
+
 // --- Admin dashboard ---
 
 export async function fetchAdminCategories() {
@@ -283,6 +342,13 @@ export async function fetchAdminOrdersToday() {
   return data;
 }
 
+export async function fetchCounterOrders() {
+  const client = getSupabase();
+  const { data, error } = await client.rpc('counter_today_orders');
+  if (error) throw error;
+  return data;
+}
+
 export async function fetchStaffProfiles() {
   const client = getSupabase();
   const { data, error } = await client
@@ -303,6 +369,10 @@ export async function updateStaffProfile(id, patch) {
 
 export async function createStaffAccount(payload) {
   return callFunction('manage-staff', payload);
+}
+
+export async function resetStaffPassword(userId, password) {
+  return callFunction('manage-staff', { action: 'reset_password', user_id: userId, password });
 }
 
 const COMPLETED_ORDER_STATUSES = ['paid', 'ready', 'served'];
@@ -353,7 +423,7 @@ export async function fetchAdminAnalytics() {
     const d = new Date();
     d.setHours(0, 0, 0, 0);
     d.setDate(d.getDate() - i);
-    bucketMap.set(dayKey(d), { date: dayKey(d), revenue: 0, orders: 0 });
+    bucketMap.set(dayKey(d), { date: dayKey(d), revenue: 0, orders: 0, served: 0 });
   }
   for (const o of completed) {
     const key = dayKey(o.created_at);
@@ -361,6 +431,7 @@ export async function fetchAdminAnalytics() {
       const bucket = bucketMap.get(key);
       bucket.revenue += Number(o.total_amount);
       bucket.orders += 1;
+      if (o.status === 'served') bucket.served += 1;
     }
   }
   const dailyBuckets = [...bucketMap.values()];

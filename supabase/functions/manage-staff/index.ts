@@ -39,7 +39,38 @@ Deno.serve(async (req) => {
       return json({ error: "Admin access required" }, 403);
     }
 
-    const { email, role, full_name, phone, password } = await req.json();
+    const body = await req.json();
+    const action = body.action || "create";
+
+    // auth.users is unreachable via RLS, so both branches below are the
+    // privileged steps here — everything else about staff accounts (name,
+    // phone, role, disabling) goes through plain RLS-gated updates from
+    // the client, not this function.
+    const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+
+    if (action === "reset_password") {
+      const { user_id, password } = body;
+      if (!user_id || !password || password.length < 8) {
+        return json({ error: "user_id and a password of at least 8 characters are required" }, 400);
+      }
+
+      const { error: resetError } = await supabaseAdmin.auth.admin.updateUserById(user_id, { password });
+      if (resetError) throw resetError;
+
+      await supabaseAdmin.from("audit_logs").insert({
+        actor_id: user.id,
+        action: "staff_password_reset",
+        entity_type: "profile",
+        entity_id: user_id,
+        metadata: {},
+      });
+
+      return json({ success: true });
+    }
+
+    const { email, role, full_name, phone, password } = body;
     if (!["admin", "counter_staff", "kitchen_staff"].includes(role)) {
       return json({ error: "Invalid role" }, 400);
     }
@@ -49,14 +80,6 @@ Deno.serve(async (req) => {
     if (!password || password.length < 8) {
       return json({ error: "A password of at least 8 characters is required" }, 400);
     }
-
-    // Account creation needs auth.users, which RLS can't reach — this is the
-    // one privileged step, so it runs as service role after the role check
-    // above. Everything else about staff accounts (role changes, disabling)
-    // goes through plain RLS-gated updates from the client.
-    const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    });
 
     // The admin sets the initial password directly here — deliberate, so a
     // new staff account never needs a password-reset email just to become
@@ -88,6 +111,6 @@ Deno.serve(async (req) => {
     return json({ success: true, user_id: userData.user.id });
   } catch (e) {
     console.error(e);
-    return json({ error: e instanceof Error ? e.message : "Could not create account." }, 500);
+    return json({ error: e instanceof Error ? e.message : "Could not complete the request." }, 500);
   }
 });

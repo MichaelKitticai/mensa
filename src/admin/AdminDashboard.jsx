@@ -42,7 +42,7 @@ export default function AdminDashboard({ currentUserId }) {
         </nav>
       </aside>
       <div className="admin-content">
-        {tab === 'analytics' && <AnalyticsView />}
+        {tab === 'analytics' && <AnalyticsView onNavigate={setTab} />}
         {tab === 'menu' && <MenuManagement />}
         {tab === 'stock' && <StockView />}
         {tab === 'orders' && <OrdersMonitor />}

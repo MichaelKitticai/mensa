@@ -1,10 +1,69 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
-  DollarSign, ShoppingBag, TrendingUp, Users, Clock, AlertTriangle,
-  PackageX, UserPlus, Repeat, Award, PackageSearch, ArrowUp, ArrowDown
+  DollarSign, ShoppingBag, Clock, AlertTriangle,
+  PackageX, UserPlus, Repeat, Award, PackageSearch, ArrowUp, ArrowDown,
+  CheckCircle2, Download
 } from 'lucide-react';
-import { fetchAdminAnalytics } from '../supabase.js';
-import { TrendChart, VerticalBars, HorizontalBars } from './charts.jsx';
+import { fetchAdminAnalytics, fetchAdminOrdersToday, fetchStaffProfiles } from '../supabase.js';
+import { VerticalBars, HorizontalBars } from './charts.jsx';
+
+const KSH = n => `KSh ${Math.round(Number(n)).toLocaleString('en-KE')}`;
+
+const STATUS_PILL = {
+  pending_payment: 'pending',
+  paid: 'pending',
+  ready: 'pending',
+  served: 'served',
+  cancelled: 'inactive',
+  expired: 'inactive'
+};
+
+const STATUS_LABEL = {
+  pending_payment: 'Awaiting payment',
+  paid: 'Paid',
+  ready: 'Ready for pickup',
+  served: 'Served',
+  cancelled: 'Cancelled',
+  expired: 'Expired'
+};
+
+const ROLE_SHORT = { admin: 'admin', counter_staff: 'counter', kitchen_staff: 'kitchen' };
+
+function weekdayLabel(dateStr, isToday) {
+  if (isToday) return 'Today';
+  return new Date(`${dateStr}T00:00:00`).toLocaleDateString('en-US', { weekday: 'short' });
+}
+
+function shortDateLabel(dateStr) {
+  return new Date(`${dateStr}T00:00:00`).toLocaleDateString('en-US', { month: 'numeric', day: 'numeric' });
+}
+
+function orderRef(id) {
+  return `MENSA-${id.slice(0, 4).toUpperCase()}`;
+}
+
+function exportOrdersCsv(orders) {
+  const header = ['Order ref', 'Customer', 'Phone', 'Items', 'Total', 'Status', 'Time'];
+  const rows = orders.map(o => [
+    orderRef(o.id),
+    o.customer_name,
+    o.customer_phone,
+    (o.order_items || []).map(it => `${it.item_name_snapshot} x${it.quantity}`).join('; '),
+    Number(o.total_amount).toFixed(0),
+    STATUS_LABEL[o.status] || o.status,
+    new Date(o.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  ]);
+  const csv = [header, ...rows]
+    .map(row => row.map(cell => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(','))
+    .join('\n');
+  const blob = new Blob([csv], { type: 'text/csv' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `mensa-orders-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 const HOUR_LABELS = Array.from({ length: 24 }, (_, h) => {
   if (h === 0) return '12a';
@@ -27,12 +86,6 @@ const SUB_TABS = [
   { key: 'ops', label: 'Operations' },
   { key: 'people', label: 'Students & Staff' }
 ];
-
-function sumSlice(buckets) {
-  const revenue = buckets.reduce((s, b) => s + b.revenue, 0);
-  const orders = buckets.reduce((s, b) => s + b.orders, 0);
-  return { revenue, orders, avgOrderValue: orders ? revenue / orders : 0 };
-}
 
 function pctChange(current, previous) {
   if (!previous) return null;
@@ -85,49 +138,154 @@ function Grid2({ children }) {
   return <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 20 }}>{children}</div>;
 }
 
-function OverviewTab({ stats }) {
+function OverviewTab({ stats, orders, staff, onNavigate }) {
   const [range, setRange] = useState('7d');
   const buckets = stats.dailyBuckets;
   const rangeDef = RANGES.find(r => r.key === range);
 
-  const { current, previous, chartData } = useMemo(() => {
-    if (rangeDef.days === null) {
-      return { current: sumSlice(buckets), previous: null, chartData: buckets };
-    }
-    const currentSlice = buckets.slice(-rangeDef.days);
-    const previousSlice = buckets.slice(-rangeDef.days * 2, -rangeDef.days);
-    return { current: sumSlice(currentSlice), previous: sumSlice(previousSlice), chartData: currentSlice };
-  }, [range, buckets]);
+  const today = buckets[buckets.length - 1];
+  const yesterday = buckets[buckets.length - 2];
 
-  const revenueChangePct = previous ? pctChange(current.revenue, previous.revenue) : null;
-  const ordersChangePct = previous ? pctChange(current.orders, previous.orders) : null;
+  const completedToday = orders.filter(o => ['paid', 'ready', 'served'].includes(o.status));
+  const todayRevenue = completedToday.reduce((s, o) => s + Number(o.total_amount), 0);
+  const todayOrderCount = completedToday.length;
+  const servedTodayCount = orders.filter(o => o.status === 'served').length;
+  const redemptionRate = todayOrderCount ? (servedTodayCount / todayOrderCount) * 100 : 0;
+
+  const revenueChangePct = yesterday?.revenue ? pctChange(todayRevenue, yesterday.revenue) : null;
+  const ordersChangePct = yesterday?.orders ? pctChange(todayOrderCount, yesterday.orders) : null;
+  const yesterdayRedemption = yesterday?.orders ? (yesterday.served / yesterday.orders) * 100 : null;
+  const redemptionChangePct = yesterdayRedemption !== null ? pctChange(redemptionRate, yesterdayRedemption) : null;
+
+  const chartSlice = rangeDef.days === null ? buckets : buckets.slice(-rangeDef.days);
+  const useWeekday = range === '7d' || range === 'today';
+  const chartBars = chartSlice.map(b => ({
+    label: useWeekday ? weekdayLabel(b.date, b.date === today.date) : shortDateLabel(b.date),
+    revenue: b.revenue
+  }));
+  const labelStep = range === '30d' ? 5 : range === 'all' ? 10 : 1;
+
+  const recentOrders = orders.slice(0, 8);
+  const staffPreview = staff.slice(0, 4);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-        <div className="range-group">
-          {RANGES.map(r => (
-            <button key={r.key} className={range === r.key ? 'range-btn active' : 'range-btn'} onClick={() => setRange(r.key)}>
-              {r.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14 }}>
-        <StatCard icon={DollarSign} label="Revenue" value={KES(current.revenue)} changePct={revenueChangePct} />
-        <StatCard icon={ShoppingBag} label="Orders" value={current.orders} changePct={ordersChangePct} />
-        <StatCard icon={TrendingUp} label="Avg order value" value={KES(current.avgOrderValue)} />
-        <StatCard icon={Users} label="Registered students" value={stats.totalStudents} />
+        <StatCard icon={DollarSign} label="Today's revenue" value={KSH(todayRevenue)} changePct={revenueChangePct}
+          sub={yesterday ? `vs. ${KSH(yesterday.revenue)} yesterday` : null} />
+        <StatCard icon={ShoppingBag} label="Orders" value={todayOrderCount} changePct={ordersChangePct} sub="paid & ready & served" />
+        <StatCard icon={CheckCircle2} label="Redemption rate" value={`${redemptionRate.toFixed(0)}%`} changePct={redemptionChangePct}
+          sub={`${servedTodayCount} of ${todayOrderCount} served`} />
+        <StatCard icon={Clock} label="Avg. pickup time"
+          value={<>{stats.avgPickupMinutes != null ? stats.avgPickupMinutes.toFixed(1) : '—'}<span style={{ fontSize: '1rem', fontWeight: 400, color: 'var(--text-secondary)', marginLeft: 5 }}>min</span></>}
+          sub="from paid to served" />
       </div>
 
-      <Section title="Revenue & orders">
-        <TrendChart data={chartData} primaryKey="revenue" secondaryKey="orders" secondaryColor="var(--text-tertiary)" />
-        <div style={{ display: 'flex', gap: 16, marginTop: 10, fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-          <span><span style={{ display: 'inline-block', width: 10, height: 3, background: 'var(--primary)', marginRight: 6 }} />Revenue</span>
-          <span><span style={{ display: 'inline-block', width: 10, height: 3, background: 'var(--text-tertiary)', marginRight: 6 }} />Orders</span>
+      <Section title="Revenue trend">
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: -8, marginBottom: 14 }}>
+          <div className="range-group">
+            {RANGES.map(r => (
+              <button key={r.key} className={range === r.key ? 'range-btn active' : 'range-btn'} onClick={() => setRange(r.key)}>
+                {r.label}
+              </button>
+            ))}
+          </div>
         </div>
+        <VerticalBars data={chartBars} labelKey="label" valueKey="revenue" showEveryNthLabel={labelStep} height={140} />
       </Section>
+
+      <div>
+        <div className="panel-header">
+          <h2 style={{ fontSize: '1rem' }}>Recent orders</h2>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+            <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>today · {orders.length} orders</span>
+            <button className="small-btn secondary" onClick={() => exportOrdersCsv(orders)}>
+              <Download size={13} style={{ verticalAlign: -2, marginRight: 4 }} />Export
+            </button>
+          </div>
+        </div>
+        {recentOrders.length === 0 ? (
+          <div className="empty-state">No orders yet today.</div>
+        ) : (
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead>
+                <tr><th>Order ref</th><th>Customer</th><th>Items</th><th>Total</th><th>Status</th><th>Time</th></tr>
+              </thead>
+              <tbody>
+                {recentOrders.map(o => (
+                  <tr key={o.id}>
+                    <td style={{ fontWeight: 600 }}>{orderRef(o.id)}</td>
+                    <td>
+                      <div style={{ fontWeight: 600 }}>{o.customer_name}</div>
+                      <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>{o.customer_phone}</div>
+                    </td>
+                    <td>{(o.order_items || []).map(it => `${it.item_name_snapshot} ×${it.quantity}`).join(', ')}</td>
+                    <td>{KSH(o.total_amount)}</td>
+                    <td><span className={`pill pill-${STATUS_PILL[o.status] || 'inactive'}`}>{STATUS_LABEL[o.status] || o.status}</span></td>
+                    <td style={{ color: 'var(--text-secondary)' }}>{new Date(o.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {orders.length > recentOrders.length && (
+          <div style={{ textAlign: 'center', padding: 14 }}>
+            <button className="small-btn secondary" onClick={() => onNavigate?.('orders')}>View all orders</button>
+          </div>
+        )}
+      </div>
+
+      <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap' }}>
+        <Section title="Staff accounts" style={{ flex: '1 1 260px' }}>
+          {staffPreview.length === 0 ? (
+            <div className="empty-state">No staff accounts yet.</div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {staffPreview.map(p => (
+                <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <span style={{
+                    width: 28, height: 28, borderRadius: '50%', background: 'var(--border-light)',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-secondary)'
+                  }}>
+                    {(p.full_name || '?').split(' ').map(w => w[0]).slice(0, 2).join('').toUpperCase()}
+                  </span>
+                  <span style={{ flex: 1, fontSize: '0.88rem' }}>{p.full_name}</span>
+                  <span className={`pill pill-${p.role}`}>{ROLE_SHORT[p.role] || p.role}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          <button className="small-btn secondary" style={{ width: '100%', marginTop: 14 }} onClick={() => onNavigate?.('staff')}>
+            Manage staff
+          </button>
+        </Section>
+
+        <Section title="Today's stock alerts" style={{ flex: '1 1 260px' }}>
+          {stats.lowStockToday.length === 0 ? (
+            <div className="empty-state">No stock data for today.</div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column' }}>
+              {stats.lowStockToday.map((item, i) => {
+                const color = item.soldOut || item.remaining <= 10 ? 'var(--danger)' : item.remaining <= 25 ? '#B26A00' : 'var(--text-primary)';
+                return (
+                  <div key={i} style={{
+                    display: 'flex', justifyContent: 'space-between', padding: '8px 0',
+                    borderBottom: i < stats.lowStockToday.length - 1 ? '1px solid var(--border-light)' : 'none', fontSize: '0.88rem'
+                  }}>
+                    <span>{item.name}</span>
+                    <span style={{ color, fontWeight: 600 }}>{item.soldOut ? 'Sold out' : `${item.remaining} left`}</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <button className="small-btn secondary" style={{ width: '100%', marginTop: 14 }} onClick={() => onNavigate?.('stock')}>
+            View stock
+          </button>
+        </Section>
+      </div>
     </div>
   );
 }
@@ -216,14 +374,16 @@ function PeopleTab({ stats }) {
   );
 }
 
-export default function AnalyticsView() {
+export default function AnalyticsView({ onNavigate }) {
   const [stats, setStats] = useState(null);
+  const [orders, setOrders] = useState(null);
+  const [staff, setStaff] = useState(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState('overview');
 
   useEffect(() => {
-    fetchAdminAnalytics()
-      .then(setStats)
+    Promise.all([fetchAdminAnalytics(), fetchAdminOrdersToday(), fetchStaffProfiles()])
+      .then(([a, o, s]) => { setStats(a); setOrders(o); setStaff(s); })
       .catch(() => setStats(null))
       .finally(() => setLoading(false));
   }, []);
@@ -241,7 +401,7 @@ export default function AnalyticsView() {
           </button>
         ))}
       </div>
-      {tab === 'overview' && <OverviewTab stats={stats} />}
+      {tab === 'overview' && <OverviewTab stats={stats} orders={orders} staff={staff} onNavigate={onNavigate} />}
       {tab === 'menu' && <MenuTab stats={stats} />}
       {tab === 'ops' && <OpsTab stats={stats} />}
       {tab === 'people' && <PeopleTab stats={stats} />}

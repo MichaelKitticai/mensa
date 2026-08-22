@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { fetchStaffProfiles, updateStaffProfile, createStaffAccount } from '../supabase.js';
+import { fetchStaffProfiles, updateStaffProfile, createStaffAccount, resetStaffPassword } from '../supabase.js';
 
 function AddStaffModal({ onClose, onCreated }) {
   const [form, setForm] = useState({ email: '', full_name: '', phone: '', role: 'counter_staff', password: '' });
@@ -65,11 +65,86 @@ function AddStaffModal({ onClose, onCreated }) {
   );
 }
 
+function EditStaffModal({ profile, onClose, onSaved }) {
+  const [fullName, setFullName] = useState(profile.full_name || '');
+  const [phone, setPhone] = useState(profile.phone || '');
+  const [newPassword, setNewPassword] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(null);
+  const [saved, setSaved] = useState(false);
+
+  const submit = async e => {
+    e.preventDefault();
+    if (newPassword && newPassword.length < 8) {
+      setError('New password must be at least 8 characters, or leave it blank to keep the current one.');
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setSaved(false);
+    try {
+      await updateStaffProfile(profile.id, { full_name: fullName, phone });
+      if (newPassword) {
+        await resetStaffPassword(profile.id, newPassword);
+        setNewPassword('');
+      }
+      setSaved(true);
+      onSaved();
+    } catch (err) {
+      setError(err.message || 'Could not save changes.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal-card" onClick={e => e.stopPropagation()}>
+        <h3>Edit staff account</h3>
+        <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: 16 }}>{profile.email}</p>
+
+        <form onSubmit={submit}>
+          <div className="form-row">
+            <label>Full name</label>
+            <input required value={fullName} onChange={e => setFullName(e.target.value)} />
+          </div>
+          <div className="form-row">
+            <label>Phone</label>
+            <input required value={phone} onChange={e => setPhone(e.target.value)} />
+          </div>
+          <div className="form-row">
+            <label>New password (optional)</label>
+            <input
+              type="text"
+              minLength={8}
+              placeholder="Leave blank to keep the current password"
+              value={newPassword}
+              onChange={e => setNewPassword(e.target.value)}
+            />
+            <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+              No email is sent. Fill this in to reset it, and share the new password with them directly.
+            </p>
+          </div>
+          {error && <div className="error-banner">{error}</div>}
+          {saved && <div className="success-banner">Saved.</div>}
+          <div className="modal-actions">
+            <button type="button" className="small-btn secondary" onClick={onClose}>Close</button>
+            <button type="submit" className="small-btn" disabled={saving}>
+              {saving ? 'Saving…' : 'Save changes'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 export default function StaffAccounts({ currentUserId }) {
   const [profiles, setProfiles] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [showAdd, setShowAdd] = useState(false);
+  const [editing, setEditing] = useState(null);
 
   const load = async () => {
     setLoading(true);
@@ -122,7 +197,8 @@ export default function StaffAccounts({ currentUserId }) {
                   </select>
                 </td>
                 <td><span className={`pill pill-${p.disabled ? 'inactive' : 'active'}`}>{p.disabled ? 'Disabled' : 'Active'}</span></td>
-                <td>
+                <td style={{ display: 'flex', gap: 8 }}>
+                  <button className="small-btn secondary" onClick={() => setEditing(p)}>Edit</button>
                   <button
                     className={`small-btn ${p.disabled ? 'secondary' : 'danger'}`}
                     disabled={p.id === currentUserId}
@@ -138,6 +214,9 @@ export default function StaffAccounts({ currentUserId }) {
       </div>
       {showAdd && (
         <AddStaffModal onClose={() => setShowAdd(false)} onCreated={() => { setShowAdd(false); load(); }} />
+      )}
+      {editing && (
+        <EditStaffModal profile={editing} onClose={() => setEditing(null)} onSaved={load} />
       )}
     </div>
   );

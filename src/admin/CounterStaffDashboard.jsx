@@ -1,20 +1,38 @@
-import { useState } from 'react';
-import { callFunction } from '../supabase.js';
+import { Fragment, useEffect, useState } from 'react';
+import { callFunction, fetchCounterOrders } from '../supabase.js';
 
-const MOCK_ORDERS = [
-  { id: 'mock-1', customer_name: 'Amina W.', items: 'Chicken Biryani ×1', status: 'pending' },
-  { id: 'mock-2', customer_name: 'John K.', items: 'Beef Pilau ×1, Mango Juice ×1', status: 'served' },
-  { id: 'mock-3', customer_name: 'Grace M.', items: 'Githeri Special ×2', status: 'pending' }
-];
+const STATUS_PILL = {
+  pending_payment: 'pending',
+  paid: 'pending',
+  ready: 'pending',
+  served: 'served',
+  cancelled: 'inactive',
+  expired: 'inactive'
+};
+
+const STATUS_LABEL = {
+  pending_payment: 'Awaiting payment',
+  paid: 'Paid',
+  ready: 'Ready for pickup',
+  served: 'Served',
+  cancelled: 'Cancelled',
+  expired: 'Expired'
+};
+
+const REDEEMABLE_STATUSES = ['paid', 'ready'];
 
 function StatusPill({ status }) {
-  return <span className={`pill pill-${status}`}>{status === 'served' ? 'Served' : 'Pending'}</span>;
+  return <span className={`pill pill-${STATUS_PILL[status] || 'inactive'}`}>{STATUS_LABEL[status] || status}</span>;
 }
 
-function RedeemPanel() {
+function itemsSummary(items) {
+  return (items || []).map(it => `${it.name} ×${it.qty}`).join(', ') || '—';
+}
+
+function RedeemInline({ order, onServed }) {
   const [code, setCode] = useState('');
-  const [state, setState] = useState('idle'); // idle | looking_up | found | confirming | done
-  const [order, setOrder] = useState(null);
+  const [state, setState] = useState('idle'); // idle | looking_up | found | mismatch | confirming | done
+  const [found, setFound] = useState(null);
   const [error, setError] = useState(null);
 
   const lookUp = async () => {
@@ -26,7 +44,11 @@ function RedeemPanel() {
     setError(null);
     try {
       const res = await callFunction('verify-pickup', { code, serve: false });
-      setOrder(res.order);
+      if (res.order.id !== order.id) {
+        setState('mismatch');
+        return;
+      }
+      setFound(res.order);
       setState('found');
     } catch (err) {
       setError(err.message || 'Lookup failed.');
@@ -39,109 +61,150 @@ function RedeemPanel() {
     setError(null);
     try {
       const res = await callFunction('verify-pickup', { code, serve: true });
-      setOrder(res.order);
+      setFound(res.order);
       setState('done');
+      onServed();
     } catch (err) {
       setError(err.message || 'Could not confirm.');
       setState('found');
     }
   };
 
-  const reset = () => {
+  const resetCode = () => {
     setCode('');
-    setOrder(null);
+    setFound(null);
     setError(null);
     setState('idle');
   };
 
+  if (state === 'done') {
+    return <div className="success-banner">✓ Marked served.</div>;
+  }
+
   return (
-    <div className="redeem-panel">
-      {(state === 'idle' || state === 'looking_up') && (
-        <>
-          <label className="code-label">Pickup code</label>
+    <div className="redeem-inline">
+      {state === 'mismatch' && (
+        <div className="error-banner">
+          That code belongs to a different order, not {order.customer_name}. Double-check the code with the student.
+        </div>
+      )}
+
+      {(state === 'idle' || state === 'looking_up' || state === 'mismatch') && (
+        <div className="redeem-inline-row">
           <input
-            className="code-input"
+            className="code-input code-input-sm"
             inputMode="numeric"
             maxLength={5}
             value={code}
-            onChange={e => setCode(e.target.value.replace(/\D/g, '').slice(0, 5))}
+            onChange={e => { setCode(e.target.value.replace(/\D/g, '').slice(0, 5)); setState('idle'); setError(null); }}
             onKeyDown={e => e.key === 'Enter' && lookUp()}
             placeholder="00000"
             autoFocus
           />
           <button className="primary-btn" onClick={lookUp} disabled={state === 'looking_up'}>
-            {state === 'looking_up' ? 'Looking up…' : 'Look up'}
+            {state === 'looking_up' ? 'Looking up…' : 'Look up code'}
           </button>
-          {error && <div className="error-banner">{error}</div>}
-        </>
+        </div>
       )}
 
-      {(state === 'found' || state === 'confirming') && order && (
-        <div className="order-card">
-          <div className="order-card-name">{order.customer_name}</div>
-          <ul className="order-card-items">
-            {(order.items || []).map((it, i) => (
-              <li key={i}>{it.item_name_snapshot} × {it.quantity}</li>
-            ))}
-          </ul>
-          <div className="order-card-hint">Confirm this name matches the student in front of you before serving.</div>
-          <div className="order-card-actions">
-            <button className="ghost-btn" onClick={reset} disabled={state === 'confirming'}>Cancel</button>
+      {(state === 'found' || state === 'confirming') && found && (
+        <div className="order-card-hint">
+          Code confirmed for <b>{found.customer_name}</b>. Confirm this matches the student in front of you.
+          <div className="order-card-actions" style={{ marginTop: 10 }}>
+            <button className="ghost-btn" onClick={resetCode} disabled={state === 'confirming'}>Cancel</button>
             <button className="primary-btn" onClick={confirmServed} disabled={state === 'confirming'}>
               {state === 'confirming' ? 'Confirming…' : 'Confirm Served'}
             </button>
           </div>
-          {error && <div className="error-banner">{error}</div>}
         </div>
       )}
 
-      {state === 'done' && order && (
-        <div className="order-card order-card-done">
-          <div className="done-check">✓</div>
-          <div className="order-card-name">{order.customer_name}</div>
-          <div className="order-card-hint">Marked served.</div>
-          <button className="primary-btn" onClick={reset}>Next</button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function OrdersList() {
-  return (
-    <div className="orders-list">
-      <div className="preview-banner">Preview data — live order list isn't wired up yet.</div>
-      <table>
-        <thead>
-          <tr><th>Customer</th><th>Items</th><th>Status</th></tr>
-        </thead>
-        <tbody>
-          {MOCK_ORDERS.map(o => (
-            <tr key={o.id}>
-              <td>{o.customer_name}</td>
-              <td>{o.items}</td>
-              <td><StatusPill status={o.status} /></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {error && <div className="error-banner">{error}</div>}
     </div>
   );
 }
 
 export default function CounterStaffDashboard() {
-  const [tab, setTab] = useState('redeem');
+  const [orders, setOrders] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [search, setSearch] = useState('');
+  const [expandedId, setExpandedId] = useState(null);
+
+  const load = async () => {
+    try {
+      setOrders(await fetchCounterOrders());
+      setError(null);
+    } catch (err) {
+      setError(err.message || "Could not load today's orders.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { load(); }, []);
+
+  const toggle = id => setExpandedId(current => (current === id ? null : id));
+
+  const filtered = orders.filter(o =>
+    !search.trim() || (o.customer_name || '').toLowerCase().includes(search.trim().toLowerCase())
+  );
+
+  if (loading) return <div className="empty-state">Loading today's orders…</div>;
+  if (error) return <div className="error-banner">{error}</div>;
+
   return (
     <div className="counter-dashboard">
-      <div className="tabs">
-        <button className={tab === 'redeem' ? 'tab active' : 'tab'} onClick={() => setTab('redeem')}>
-          Redeem Pickup
-        </button>
-        <button className={tab === 'orders' ? 'tab active' : 'tab'} onClick={() => setTab('orders')}>
-          Today's Orders
-        </button>
+      <div className="panel-header">
+        <h2>Today's orders</h2>
+        <button className="small-btn secondary" onClick={load}>Refresh</button>
       </div>
-      {tab === 'redeem' ? <RedeemPanel /> : <OrdersList />}
+      <input
+        className="search-input"
+        placeholder="Search by student name…"
+        value={search}
+        onChange={e => setSearch(e.target.value)}
+      />
+      {orders.length === 0 && <div className="empty-state">No orders yet today.</div>}
+      {orders.length > 0 && filtered.length === 0 && <div className="empty-state">No students match "{search}".</div>}
+      {filtered.length > 0 && (
+        <div className="table-scroll">
+          <table className="data-table">
+            <thead>
+              <tr><th>Student</th><th>Items</th><th>Status</th></tr>
+            </thead>
+            <tbody>
+              {filtered.map(o => (
+                <Fragment key={o.id}>
+                  <tr className="order-row" onClick={() => toggle(o.id)}>
+                    <td>{o.customer_name}</td>
+                    <td>{itemsSummary(o.items)}</td>
+                    <td><StatusPill status={o.status} /></td>
+                  </tr>
+                  {expandedId === o.id && (
+                    <tr className="order-expand-row">
+                      <td colSpan={3}>
+                        <div className="order-expand-panel">
+                          <ul className="order-card-items">
+                            {(o.items || []).map((it, i) => <li key={i}>{it.name} × {it.qty}</li>)}
+                          </ul>
+                          {REDEEMABLE_STATUSES.includes(o.status) ? (
+                            <RedeemInline order={o} onServed={load} />
+                          ) : (
+                            <div className="order-card-hint">
+                              {o.status === 'served' ? 'Already served.' : `Not redeemable — ${STATUS_LABEL[o.status] || o.status}.`}
+                            </div>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }

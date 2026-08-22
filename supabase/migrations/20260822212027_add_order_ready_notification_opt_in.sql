@@ -1,0 +1,2 @@
+-- Superseded by 20260822212106_add_order_ready_notification_opt_in_v2.sql (this one was applied
+-- as a no-op placeholder). Kept as an empty migration so remote/local history stays in sync.

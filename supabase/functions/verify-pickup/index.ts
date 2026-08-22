@@ -31,11 +31,11 @@ Deno.serve(async (req) => {
 
     const { data: profile } = await callerClient
       .from("profiles")
-      .select("role")
+      .select("role, disabled")
       .eq("id", user.id)
       .single();
 
-    if (!profile || profile.role !== "counter_staff") {
+    if (!profile || profile.disabled || !["counter_staff", "admin"].includes(profile.role)) {
       return json({ error: "Counter staff access required" }, 403);
     }
 

@@ -50,7 +50,7 @@ function PackOrders() {
           {queue.map(order => (
             <div key={order.id} className="order-card" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
               <div>
-                <div style={{ fontWeight: 700, fontFamily: 'Space Mono, monospace', fontSize: '0.95rem' }}>{orderRef(order.id)}</div>
+                <div style={{ fontWeight: 700, fontSize: '0.95rem' }}>{orderRef(order.id)}</div>
                 <div style={{ color: 'var(--text-secondary)', fontSize: '0.88rem', marginTop: 4 }}>
                   {(order.items || []).map(it => `${it.name} ×${it.qty}`).join(', ')}
                 </div>
