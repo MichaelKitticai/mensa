@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { fetchAdminAnalytics, fetchAdminOrdersToday, fetchStaffProfiles } from '../supabase.js';
 import { VerticalBars, HorizontalBars } from './charts.jsx';
+import SegmentedTabs from './SegmentedTabs.jsx';
 
 const KSH = n => `KSh ${Math.round(Number(n)).toLocaleString('en-KE')}`;
 
@@ -394,13 +395,7 @@ export default function AnalyticsView({ onNavigate }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       <div className="panel-header" style={{ marginBottom: 0 }}><h2>Analytics</h2></div>
-      <div className="tabs">
-        {SUB_TABS.map(t => (
-          <button key={t.key} className={tab === t.key ? 'tab active' : 'tab'} onClick={() => setTab(t.key)}>
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <SegmentedTabs tabs={SUB_TABS} active={tab} onChange={setTab} />
       {tab === 'overview' && <OverviewTab stats={stats} orders={orders} staff={staff} onNavigate={onNavigate} />}
       {tab === 'menu' && <MenuTab stats={stats} />}
       {tab === 'ops' && <OpsTab stats={stats} />}

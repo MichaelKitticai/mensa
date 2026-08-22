@@ -1,5 +1,11 @@
 import { useEffect, useState } from 'react';
 import { fetchTodayDailyMenu, updateDailyMenuRow, fetchKitchenDemand, fetchKitchenQueue, markOrderReady } from '../supabase.js';
+import SegmentedTabs from './SegmentedTabs.jsx';
+
+const KITCHEN_TABS = [
+  { key: 'pack', label: 'Pack Orders' },
+  { key: 'stock', label: 'Stock & Demand' }
+];
 
 function orderRef(id) {
   return `MENSA-${id.slice(0, 8).toUpperCase()}`;
@@ -51,9 +57,11 @@ function PackOrders() {
             <div key={order.id} className="order-card" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
               <div>
                 <div style={{ fontWeight: 700, fontSize: '0.95rem' }}>{orderRef(order.id)}</div>
-                <div style={{ color: 'var(--text-secondary)', fontSize: '0.88rem', marginTop: 4 }}>
-                  {(order.items || []).map(it => `${it.name} ×${it.qty}`).join(', ')}
-                </div>
+                <ul style={{ color: 'var(--text-secondary)', fontSize: '0.88rem', marginTop: 6, paddingLeft: 18 }}>
+                  {(order.items || []).map((it, idx) => (
+                    <li key={idx}>{it.name} ×{it.qty}</li>
+                  ))}
+                </ul>
               </div>
               <button className="primary-btn" style={{ flex: 'none', padding: '10px 18px' }} disabled={markingId === order.id} onClick={() => handleMarkReady(order.id)}>
                 {markingId === order.id ? 'Marking…' : 'Mark Packed'}
@@ -157,10 +165,7 @@ export default function KitchenStaffDashboard() {
   const [tab, setTab] = useState('pack');
   return (
     <div>
-      <div className="tabs">
-        <button className={tab === 'pack' ? 'tab active' : 'tab'} onClick={() => setTab('pack')}>Pack Orders</button>
-        <button className={tab === 'stock' ? 'tab active' : 'tab'} onClick={() => setTab('stock')}>Stock &amp; Demand</button>
-      </div>
+      <SegmentedTabs tabs={KITCHEN_TABS} active={tab} onChange={setTab} />
       <div style={{ marginTop: 24 }}>
         {tab === 'pack' ? <PackOrders /> : <StockAndDemand />}
       </div>
