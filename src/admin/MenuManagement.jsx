@@ -314,7 +314,7 @@ export default function MenuManagement() {
                   </div>
                 </td>
                 <td>{item.categories?.name || '—'}</td>
-                <td>KES {Number(item.price).toFixed(0)}</td>
+                <td>KES {Math.round(Number(item.price)).toLocaleString('en-KE')}</td>
                 <td>{item.serving_style === 'component' ? 'Buffet component' : 'Prepared'}</td>
                 <td><span className={`pill pill-${item.active ? 'active' : 'inactive'}`}>{item.active ? 'Active' : 'Inactive'}</span></td>
                 <td><button className="small-btn secondary" onClick={() => setEditing(item)}>Edit</button></td>

@@ -102,16 +102,16 @@ function Top({ title, back }) {
   );
 }
 
-function OrdersIcon({ width = 22, height = 22 }) {
+function OrdersIcon({ width = 22, height = 22, strokeWidth = 1.71429 }) {
   return (
     <svg xmlns="http://www.w3.org/2000/svg" width={width} height={height} viewBox="0 0 24 24" fill="none">
-      <path d="M3.84375 3.84961V6.52818" stroke="currentColor" strokeWidth="1.71429" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M11.6641 3.84961V6.52818" stroke="currentColor" strokeWidth="1.71429" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M7.75781 1.85547V4.53404" stroke="currentColor" strokeWidth="1.71429" strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx="21.3645" cy="7.8899" r="1.63795" stroke="currentColor" strokeWidth="1.71429" strokeLinecap="round" />
-      <path d="M18.5818 14.8745L18.9451 15.0336C21.4807 16.2355 22.1827 17.7867 22.1827 19.921V20.4298C22.1827 21.3766 21.4152 22.1441 20.4684 22.1441H2.80774C2.24784 22.1441 1.72024 21.8691 1.50581 21.3519C1.03004 20.2044 0.478611 17.9 1.91372 15.0337C3.98749 10.8919 9.09152 9.98228 12.3594 11.6973L12.515 11.7757" stroke="currentColor" strokeWidth="1.71429" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M17.4161 17.1535C19.0058 15.4075 19.0884 12.8938 17.6004 11.539C16.1125 10.1842 13.6175 10.5014 12.0277 12.2474C10.5845 13.8324 10.3834 16.0502 11.4719 17.4592C11.5824 17.6023 11.7062 17.737 11.8434 17.8619" stroke="currentColor" strokeWidth="1.71429" strokeLinecap="round" />
-      <path d="M20.2422 9.08008L17.6969 11.6253" stroke="currentColor" strokeWidth="1.71429" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M3.84375 3.84961V6.52818" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M11.6641 3.84961V6.52818" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M7.75781 1.85547V4.53404" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="21.3645" cy="7.8899" r="1.63795" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" />
+      <path d="M18.5818 14.8745L18.9451 15.0336C21.4807 16.2355 22.1827 17.7867 22.1827 19.921V20.4298C22.1827 21.3766 21.4152 22.1441 20.4684 22.1441H2.80774C2.24784 22.1441 1.72024 21.8691 1.50581 21.3519C1.03004 20.2044 0.478611 17.9 1.91372 15.0337C3.98749 10.8919 9.09152 9.98228 12.3594 11.6973L12.515 11.7757" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M17.4161 17.1535C19.0058 15.4075 19.0884 12.8938 17.6004 11.539C16.1125 10.1842 13.6175 10.5014 12.0277 12.2474C10.5845 13.8324 10.3834 16.0502 11.4719 17.4592C11.5824 17.6023 11.7062 17.737 11.8434 17.8619" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" />
+      <path d="M20.2422 9.08008L17.6969 11.6253" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -136,7 +136,7 @@ function BottomNav({ active, onNavigate }) {
             onClick={() => onNavigate(key)}
           >
             <span className="nav-item-content">
-              <Icon width={20} height={20} />
+              <Icon width={20} height={20} strokeWidth={isActive ? 2 : 1.71429} />
               <span className="nav-item-label">{label}</span>
             </span>
           </button>
@@ -492,7 +492,7 @@ function App() {
 
   if (screen === 'checkout') {
     return (
-      <div className="app">
+      <div className="app" key={screen}>
         <Checkout
           cart={cart}
           menu={menu}
@@ -524,7 +524,7 @@ function App() {
 
   if (screen === 'payment') {
     return (
-      <div className="app">
+      <div className="app" key={screen}>
         <Payment
           phone={profile.phone}
           total={order?.total_amount ?? totals.subtotal}
@@ -541,7 +541,7 @@ function App() {
 
   if (screen === 'ticket') {
     return (
-      <div className="app">
+      <div className="app" key={screen}>
         <Ticket
           order={order}
           cart={cart}
@@ -559,7 +559,7 @@ function App() {
 
   if (screen === 'profile') {
     return (
-      <div className="app">
+      <div className="app" key={screen}>
         <Profile
           p={profile}
           setP={setProfile}
@@ -574,7 +574,7 @@ function App() {
 
   if (screen === 'orders') {
     return (
-      <div className="app">
+      <div className="app" key={screen}>
         <div className="page-screen">
           <div className="header">
             <div className="header-top">
@@ -619,7 +619,7 @@ function App() {
     const savedItems = menu.filter(i => savedIds.has(i.id));
 
     return (
-      <div className="app">
+      <div className="app" key={screen}>
         <div className="page-screen">
           <div className="header">
             <div className="header-top">
@@ -711,7 +711,7 @@ function App() {
     const combos = hasBudget ? generateCombos(availableItems, budgetValue) : [];
 
     return (
-      <div className="app">
+      <div className="app" key={screen}>
         <div className="page-screen">
           <div className="header">
             <div className="header-top">

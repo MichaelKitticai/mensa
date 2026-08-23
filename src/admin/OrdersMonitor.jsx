@@ -43,7 +43,7 @@ export default function OrdersMonitor() {
     <div>
       <div className="panel-header">
         <h2>Today's orders</h2>
-        <span>KES {revenue.toFixed(0)} collected</span>
+        <span>KES {Math.round(revenue).toLocaleString('en-KE')} collected</span>
       </div>
       <div className="table-scroll">
         <table className="data-table">
@@ -56,7 +56,7 @@ export default function OrdersMonitor() {
                 <td>{new Date(o.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
                 <td>{o.customer_name}</td>
                 <td>{(o.order_items || []).map(it => `${it.item_name_snapshot} ×${it.quantity}`).join(', ')}</td>
-                <td>KES {Number(o.total_amount).toFixed(0)}</td>
+                <td>KES {Math.round(Number(o.total_amount)).toLocaleString('en-KE')}</td>
                 <td><span className={`pill pill-${STATUS_PILL[o.status] || 'inactive'}`}>{STATUS_LABEL[o.status] || o.status}</span></td>
               </tr>
             ))}
