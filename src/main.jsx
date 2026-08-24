@@ -628,6 +628,7 @@ function App() {
                 Saved
               </div>
             </div>
+            <p className="budget-hint">Your favorite dishes, ready to add to cart anytime.</p>
           </div>
 
           <div className="menu-content">
@@ -638,7 +639,7 @@ function App() {
             ) : (
               <div className="menu-section">
                 {savedItems.map(i => (
-                  <Food key={i.id} i={i} n={cart[i.id] || 0} change={change} open={() => openModal(i)} />
+                  <Food key={i.id} i={i} n={cart[i.id] || 0} change={change} open={() => openModal(i)} toggleSaved={requestSaved} saved />
                 ))}
               </div>
             )}
@@ -979,7 +980,7 @@ function App() {
               {(servingView === 'prepared' ? preparedItems : componentItems).length > 0 ? (
                 <div className="menu-section">
                   {(servingView === 'prepared' ? preparedItems : componentItems).map(i => (
-                    <Food key={i.id} i={i} n={cart[i.id] || 0} change={change} open={() => openModal(i)} />
+                    <Food key={i.id} i={i} n={cart[i.id] || 0} change={change} open={() => openModal(i)} filters={filters} />
                   ))}
                 </div>
               ) : (
@@ -998,7 +999,7 @@ function App() {
               </div>
               <div className="menu-section">
                 {items.map(i => (
-                  <Food key={i.id} i={i} n={cart[i.id] || 0} change={change} open={() => openModal(i)} />
+                  <Food key={i.id} i={i} n={cart[i.id] || 0} change={change} open={() => openModal(i)} filters={filters} />
                 ))}
               </div>
             </>
@@ -1135,12 +1136,21 @@ function OrderCard({ order }) {
   );
 }
 
-function Food({ i, n, change, open }) {
+function Food({ i, n, change, open, filters = {}, toggleSaved, saved }) {
   return (
     <div className={`menu-item${i.soldOut ? ' sold-out' : ''}`} onClick={open}>
       <div className="menu-item-image">
         {i.soldOut && <span className="sold-out-badge">Sold Out</span>}
         <FoodImage item={i} iconSize={32} />
+        {toggleSaved && (
+          <button
+            className={`menu-item-save-btn${saved ? ' saved' : ''}`}
+            onClick={e => { e.stopPropagation(); toggleSaved(i.id); }}
+            aria-label={saved ? 'Remove from saved' : 'Save for later'}
+          >
+            <Heart width={15} height={15} strokeWidth={2.5} fill={saved ? 'currentColor' : 'none'} />
+          </button>
+        )}
       </div>
 
       <div className="menu-item-details">
@@ -1152,9 +1162,9 @@ function Food({ i, n, change, open }) {
         </div>
 
         <div className="menu-item-tags">
-          {i.halal && <span className="item-tag halal"><DietaryIcon kind="halal" />Halal</span>}
-          {i.veg && <span className="item-tag veg"><DietaryIcon kind="veg" />Vegan</span>}
-          {i.spicy && <span className="item-tag spicy"><DietaryIcon kind="spicy" />Spicy</span>}
+          {i.halal && filters.halal && <span className="item-tag halal"><DietaryIcon kind="halal" />Halal</span>}
+          {i.veg && filters.veg && <span className="item-tag veg"><DietaryIcon kind="veg" />Vegan</span>}
+          {i.spicy && filters.spicy && <span className="item-tag spicy"><DietaryIcon kind="spicy" />Spicy</span>}
           {(i.tags || []).map(tag => <span className="item-tag custom" key={tag}>{tag}</span>)}
         </div>
 
