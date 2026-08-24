@@ -183,6 +183,8 @@ button, input, select { font: inherit; }
 .checkout-btn { width: 100%; background: var(--primary); color: white; border: none; border-radius: var(--radius-md); padding: 16px; font-family: inherit; font-size: 1rem; font-weight: 700; cursor: pointer; margin-top: 16px; transition: all 0.15s ease; }
 .checkout-btn:hover { background: var(--primary-dark); }
 .checkout-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.checkout-btn.mpesa { background: var(--success); }
+.checkout-btn.mpesa:hover { background: #00A544; }
 
 /* Food Detail Modal */
 .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 400; display: none; opacity: 0; transition: opacity 0.25s ease; }

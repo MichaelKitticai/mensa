@@ -1539,7 +1539,7 @@ function Checkout({ cart, menu, totals, p, setP, back, pay, loading, error, noti
       {error && <div className="form-error">{error}</div>}
 
       <div style={{ padding: '0 20px 28px' }}>
-        <button className="checkout-btn" onClick={pay} disabled={loading} style={{ opacity: loading ? 0.65 : 1 }}>
+        <button className="checkout-btn mpesa" onClick={pay} disabled={loading} style={{ opacity: loading ? 0.65 : 1 }}>
           <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
             <CreditCard width={20} height={20} strokeWidth={2} />
             {loading ? 'Creating order...' : 'Pay with M-Pesa'}
